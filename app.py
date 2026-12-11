@@ -55,7 +55,7 @@ def generate_khmer_caption(original_title):
     - Output ONLY the caption text.
     """
     chat = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.75,
         max_tokens=250
