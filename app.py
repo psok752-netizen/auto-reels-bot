@@ -58,7 +58,7 @@ def publish_to_facebook_reels(video_path, caption):
     if not page_id or not page_token:
         raise ValueError("Missing PAGE_ID or PAGE_ACCESS_TOKEN")
 
-    init_url = f"https://facebook.com{GRAPH_API_VERSION}/{page_id}/video_reels"
+    init_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{page_id}/video_reels"
     init_res = requests.post(init_url, data={"upload_phase": "start", "access_token": page_token}, timeout=30).json()
     video_id, upload_url = init_res.get("video_id"), init_res.get("upload_url")
     if not video_id or not upload_url:
@@ -71,7 +71,7 @@ def publish_to_facebook_reels(video_path, caption):
         if not up_res.get("success"):
             raise RuntimeError(f"Meta Binary Upload Failed: {up_res}")
 
-    pub_url = f"https://facebook.com{GRAPH_API_VERSION}/{page_id}/video_reels"
+    pub_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{page_id}/video_reels"
     pub_res = requests.post(pub_url, data={
         "access_token": page_token,
         "video_id": video_id,
