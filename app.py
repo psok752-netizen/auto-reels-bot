@@ -28,10 +28,20 @@ def translate_via_hf_space(local_video_path):
         api_name="/one_click_full_process"
     )
     
-    output_item = result[0] if isinstance(result, (list, tuple)) else result
-    if isinstance(output_item, dict):
-        return output_item.get("video") or output_item.get("value")
-    return output_item
+    if not isinstance(result, (list, tuple)) or len(result) < 2:
+        raise RuntimeError(
+            "Translation Space returned an unexpected response; "
+            "expected the translated video as its second output."
+        )
+
+    video_output = result[1]
+    if isinstance(video_output, dict):
+        return (
+            video_output.get("path")
+            or video_output.get("value")
+            or video_output.get("video")
+        )
+    return video_output
 
 def generate_khmer_caption(original_title):
     client = Groq(api_key=os.getenv("GROQ_API_KEY"))
