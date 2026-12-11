@@ -92,6 +92,7 @@ def search_video_urls(keyword, cookiefile=None):
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,
+            "js_runtimes": {"deno": {}},
         }
         if cookiefile:
             ydl_opts["cookiefile"] = cookiefile
@@ -209,6 +210,7 @@ def _fetch_viral_short(min_views, min_dur, max_dur, cookiefile):
                 "fragment_retries": 3,
                 "extractor_retries": 2,
                 "socket_timeout": 30,
+                "js_runtimes": {"deno": {}},
             }
             if urllib.parse.urlparse(video_url).hostname in {
                 "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"
