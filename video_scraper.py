@@ -3,6 +3,8 @@ import re
 import json
 import glob
 import random
+import tempfile
+from contextlib import contextmanager
 import urllib.request
 import urllib.parse
 import yt_dlp
@@ -52,18 +54,48 @@ def extract_video_id(video_url):
 
     return parsed_url.path.rstrip("/").split("/")[-1]
 
-def search_video_urls(keyword):
+@contextmanager
+def temporary_youtube_cookiefile():
+    cookie_data = os.getenv("YOUTUBE_COOKIES", "")
+    cookie_lines = [
+        line for line in cookie_data.splitlines()
+        if line.strip() and (
+            not line.startswith("#") or line.startswith("#HttpOnly_")
+        )
+    ]
+    if not any(len(line.split("\t")) == 7 for line in cookie_lines):
+        raise RuntimeError(
+            "YOUTUBE_COOKIES must contain Netscape-format cookies; "
+            "store the cookies.txt contents as a GitHub Secret."
+        )
+
+    file_descriptor, cookie_path = tempfile.mkstemp(
+        prefix="youtube_cookies_",
+        suffix=".txt",
+    )
+    try:
+        with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="\n") as cookie_file:
+            cookie_file.write(cookie_data)
+        yield cookie_path
+    finally:
+        if os.path.exists(cookie_path):
+            os.remove(cookie_path)
+
+def search_video_urls(keyword, cookiefile=None):
     found_links = []
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
 
-    # YouTube is a reliable public fallback for discovery on GitHub runners.
+    # Authenticate YouTube requests with the cookie file supplied by the workflow.
     try:
         short_query = f"ytsearch30:{keyword} #shorts"
-        with yt_dlp.YoutubeDL({
+        ydl_opts = {
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,
-        }) as ydl:
+        }
+        if cookiefile:
+            ydl_opts["cookiefile"] = cookiefile
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             search = ydl.extract_info(short_query, download=False)
             for entry in (search or {}).get("entries") or []:
                 duration = entry.get("duration") or 0
@@ -136,6 +168,10 @@ def search_video_urls(keyword):
     return list(dict.fromkeys(found_links))
 
 def fetch_viral_short(min_views=0, min_dur=15, max_dur=65):
+    with temporary_youtube_cookiefile() as cookiefile:
+        return _fetch_viral_short(min_views, min_dur, max_dur, cookiefile)
+
+def _fetch_viral_short(min_views, min_dur, max_dur, cookiefile):
     config = load_config()
     downloaded_ids = set(config.get("downloaded_ids", []))
     
@@ -151,7 +187,7 @@ def fetch_viral_short(min_views=0, min_dur=15, max_dur=65):
         tried_keywords.append(keyword)
         print(f"Searching YouTube and TikTok for: {keyword}")
         
-        video_urls = search_video_urls(keyword)
+        video_urls = search_video_urls(keyword, cookiefile)
         print(f"Found {len(video_urls)} candidate links.")
         
         for video_url in video_urls[:10]:
@@ -174,6 +210,10 @@ def fetch_viral_short(min_views=0, min_dur=15, max_dur=65):
                 "extractor_retries": 2,
                 "socket_timeout": 30,
             }
+            if urllib.parse.urlparse(video_url).hostname in {
+                "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"
+            }:
+                ydl_opts["cookiefile"] = cookiefile
             
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:

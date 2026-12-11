@@ -87,7 +87,12 @@ def execute_pipeline():
     raw_path, dubbed_path = None, None
     try:
         missing = [
-            name for name in ("GROQ_API_KEY", "PAGE_ID", "PAGE_ACCESS_TOKEN")
+            name for name in (
+                "GROQ_API_KEY",
+                "PAGE_ID",
+                "PAGE_ACCESS_TOKEN",
+                "YOUTUBE_COOKIES",
+            )
             if not os.getenv(name)
         ]
         if missing:
