@@ -86,16 +86,28 @@ def publish_to_facebook_reels(video_path, caption):
 def execute_pipeline():
     raw_path, dubbed_path = None, None
     try:
+        missing = [
+            name for name in ("GROQ_API_KEY", "PAGE_ID", "PAGE_ACCESS_TOKEN")
+            if not os.getenv(name)
+        ]
+        if missing:
+            raise RuntimeError(f"Missing required GitHub secrets: {', '.join(missing)}")
+
         print("Starting automated Reels pipeline...")
         video_data, used_kw = fetch_viral_short()
         if not video_data:
-            print(f"No new eligible videos found for keyword: {used_kw}")
-            return
+            raise RuntimeError(f"No new eligible videos found for keywords: {used_kw}")
 
         raw_path = video_data["file_path"]
+        if not os.path.isfile(raw_path) or os.path.getsize(raw_path) == 0:
+            raise RuntimeError(f"Downloaded video is missing or empty: {raw_path}")
         print(f"Downloaded: {video_data['title']} ({video_data['video_id']})")
 
         dubbed_path = translate_via_hf_space(raw_path)
+        if not isinstance(dubbed_path, (str, os.PathLike)) or not os.path.isfile(dubbed_path):
+            raise RuntimeError(f"Translation did not produce a local video file: {dubbed_path}")
+        if os.path.getsize(dubbed_path) == 0:
+            raise RuntimeError(f"Translated video is empty: {dubbed_path}")
         print(f"Translation completed: {dubbed_path}")
 
         caption = generate_khmer_caption(video_data["title"])

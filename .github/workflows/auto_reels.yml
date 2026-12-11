@@ -1,0 +1,70 @@
+name: 24/7 Khmer Reels Automation
+
+on:
+  workflow_dispatch: # អនុញ្ញាតឱ្យចុច Run តេស្តដោយដៃបានគ្រប់ពេល
+  schedule:
+    # 09:00 Phnom Penh = 02:00 UTC (Analytics)
+    - cron: '0 2 * * *'
+    # 11:30 Phnom Penh = 04:30 UTC (Publish 1)
+    - cron: '30 4 * * *'
+    # 17:30 Phnom Penh = 10:30 UTC (Publish 2)
+    - cron: '30 10 * * *'
+    # 20:30 Phnom Penh = 13:30 UTC (Publish 3)
+    - cron: '30 13 * * *'
+
+permissions:
+  contents: write # ដើម្បីឱ្យ Bot រក្សាទុកប្រវត្តិ keywords_config.json ចូល Repo វិញ
+
+concurrency:
+  group: reels-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  run-reels-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg & Dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install -r requirements.txt
+
+      - name: Run Daily Analytics
+        if: github.event_name == 'schedule' && github.event.schedule == '0 2 * * *'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PAGE_ID: ${{ secrets.PAGE_ID }}
+          PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
+        run: |
+          python app.py analytics
+
+      - name: Publish Reel
+        if: github.event_name != 'schedule' || github.event.schedule != '0 2 * * *'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PAGE_ID: ${{ secrets.PAGE_ID }}
+          PAGE_ACCESS_TOKEN: ${{ secrets.PAGE_ACCESS_TOKEN }}
+          TRANSLATE_SPACE_ID: "phalkh/Translate-Pro"
+          PYTHONUNBUFFERED: "1"
+        run: python app.py publish
+
+      - name: Save Updated Config & History
+        run: |
+          git config --local user.email "bot@github.com"
+          git config --local user.name "Reels Auto Bot"
+          git add keywords_config.json
+          if git diff --cached --quiet; then
+            echo "No config changes to save."
+          else
+            git commit -m "Update history and keyword weights"
+            git push
+          fi

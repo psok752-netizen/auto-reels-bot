@@ -54,7 +54,7 @@ def evolve_keywords_with_groq(top_keywords):
 def run_daily_analytics():
     page_token = os.getenv("PAGE_ACCESS_TOKEN")
     if not page_token:
-        return "Missing PAGE_ACCESS_TOKEN"
+        raise RuntimeError("Missing required GitHub secret: PAGE_ACCESS_TOKEN")
 
     config = load_config()
     now = time.time()

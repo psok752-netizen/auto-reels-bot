@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import glob
 import random
 import urllib.request
 import urllib.parse
@@ -34,6 +35,23 @@ def select_weighted_keyword(keywords_list):
     weights = [max(0.1, k["weight"]) for k in keywords_list]
     return random.choices(terms, weights=weights, k=1)[0]
 
+def extract_video_id(video_url):
+    parsed_url = urllib.parse.urlparse(video_url)
+    hostname = (parsed_url.hostname or "").lower()
+
+    if hostname in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        query_id = urllib.parse.parse_qs(parsed_url.query).get("v")
+        if query_id:
+            return query_id[0]
+        path_parts = parsed_url.path.strip("/").split("/")
+        if len(path_parts) == 2 and path_parts[0] in {"shorts", "embed"}:
+            return path_parts[1]
+
+    if hostname in {"youtu.be", "www.youtu.be"}:
+        return parsed_url.path.strip("/").split("/")[0]
+
+    return parsed_url.path.rstrip("/").split("/")[-1]
+
 def search_video_urls(keyword):
     found_links = []
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
@@ -54,24 +72,6 @@ def search_video_urls(keyword):
                     found_links.append(f"https://www.youtube.com/watch?v={video_id}")
     except Exception as e:
         print(f"[YouTube Search Warning] {e}")
-
-    # Use Bilibili's public HTML search page rather than the blocked JSON API.
-    try:
-        bili_url = f"https://search.bilibili.com/all?{urllib.parse.urlencode({'keyword': keyword})}"
-        req = urllib.request.Request(
-            bili_url,
-            headers={
-                **headers,
-                "Referer": "https://www.bilibili.com/",
-            },
-        )
-        html = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", errors="ignore")
-        bv_ids = re.findall(r'\b(BV[a-zA-Z0-9]{10})\b', html)
-        found_links.extend(
-            f"https://www.bilibili.com/video/{bvid}" for bvid in set(bv_ids)
-        )
-    except Exception as e:
-        print(f"[Bilibili Search Warning] {e}")
 
     # Search TikTok's public search page directly.
     try:
@@ -133,34 +133,46 @@ def search_video_urls(keyword):
     except Exception as e:
         print(f"[Bing Search Warning] {e}")
 
-    return list(set(found_links))
+    return list(dict.fromkeys(found_links))
 
 def fetch_viral_short(min_views=0, min_dur=15, max_dur=65):
     config = load_config()
     downloaded_ids = set(config.get("downloaded_ids", []))
     
     tried_keywords = []
-    for _ in range(3):
-        keyword = select_weighted_keyword(config["keywords"])
+    keywords_to_try = list(config["keywords"])
+    for _ in range(min(3, len(keywords_to_try))):
+        keyword = select_weighted_keyword(keywords_to_try)
+        selected_index = next(
+            index for index, item in enumerate(keywords_to_try)
+            if item["term"] == keyword
+        )
+        keywords_to_try.pop(selected_index)
         tried_keywords.append(keyword)
-        print(f"Searching TikTok & Bilibili for: {keyword}")
+        print(f"Searching YouTube and TikTok for: {keyword}")
         
         video_urls = search_video_urls(keyword)
         print(f"Found {len(video_urls)} candidate links.")
-        random.shuffle(video_urls)
         
         for video_url in video_urls[:10]:
-            vid_id = video_url.rstrip("/").split("/")[-1]
+            vid_id = extract_video_id(video_url)
+            if not vid_id:
+                print(f"[Skip] Could not extract video ID from {video_url}")
+                continue
             if vid_id in downloaded_ids:
                 continue
                 
-            output_path = os.path.join(TEMP_DIR, f"raw_{vid_id}.mp4")
+            output_template = os.path.join(TEMP_DIR, f"raw_{vid_id}.%(ext)s")
             ydl_opts = {
                 "format": "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                "outtmpl": output_path,
+                "outtmpl": output_template,
                 "quiet": True,
                 "no_warnings": True,
                 "merge_output_format": "mp4",
+                "retries": 3,
+                "fragment_retries": 3,
+                "extractor_retries": 2,
+                "socket_timeout": 30,
             }
             
             try:
@@ -182,7 +194,19 @@ def fetch_viral_short(min_views=0, min_dur=15, max_dur=65):
                     print(f"Downloading ({duration}s, {views} views): {video_url}")
                     ydl.download([video_url])
 
-                    if os.path.exists(output_path):
+                    output_paths = [
+                        path for path in glob.glob(
+                            os.path.join(TEMP_DIR, f"raw_{vid_id}.*")
+                        )
+                        if os.path.isfile(path)
+                        and not path.endswith(".part")
+                        and os.path.splitext(os.path.basename(path))[0] == f"raw_{vid_id}"
+                    ]
+                    output_path = next(
+                        (path for path in output_paths if path.lower().endswith(".mp4")),
+                        output_paths[0] if output_paths else None,
+                    )
+                    if output_path and os.path.getsize(output_path) > 0:
                         config["downloaded_ids"].append(vid_id)
                         save_config(config)
                         return {
@@ -191,6 +215,7 @@ def fetch_viral_short(min_views=0, min_dur=15, max_dur=65):
                             "file_path": output_path,
                             "keyword": keyword
                         }, keyword
+                    print(f"[Skip {vid_id}] Download finished but no output file was found.")
             except Exception as e:
                 print(f"[Skip {vid_id}] {e}")
                 continue
