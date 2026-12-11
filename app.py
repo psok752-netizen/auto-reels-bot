@@ -16,7 +16,7 @@ def translate_via_hf_space(local_video_path):
     space_id = os.getenv("TRANSLATE_SPACE_ID", "phalkh/Translate-Pro")
     
     print(f"Connecting to {space_id} via /one_click_full_process...")
-    client = Client(space_id, hf_token=hf_token)
+    client = Client(space_id, token=hf_token)
     
     result = client.predict(
         video_path=handle_file(local_video_path),
