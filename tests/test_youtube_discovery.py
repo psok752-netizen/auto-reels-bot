@@ -254,6 +254,24 @@ class YouTubeAiRankingTests(unittest.TestCase):
             "response_format"
         ]
         self.assertEqual(response_format, {"type": "json_object"})
+        self.assertEqual(
+            groq_class.return_value.chat.completions.create.call_args.kwargs[
+                "max_completion_tokens"
+            ],
+            8192,
+        )
+        self.assertEqual(
+            groq_class.return_value.chat.completions.create.call_args.kwargs[
+                "reasoning_effort"
+            ],
+            "low",
+        )
+        self.assertEqual(
+            groq_class.return_value.chat.completions.create.call_args.kwargs[
+                "reasoning_format"
+            ],
+            "hidden",
+        )
 
         self.assertIn("A mysterious story #Shorts", prompt)
         self.assertIn("Khmer-speaking", prompt)

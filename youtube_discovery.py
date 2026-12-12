@@ -324,8 +324,10 @@ Candidates:
         model=GROQ_MODEL,
         messages=[{"role": "user", "content": prompt}],
         response_format={"type": "json_object"},
+        reasoning_effort="low",
+        reasoning_format="hidden",
         temperature=0.2,
-        max_tokens=4000,
+        max_completion_tokens=8192,
     )
     choice = completion.choices[0]
     if getattr(choice, "finish_reason", None) == "length":
