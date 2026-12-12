@@ -33,6 +33,13 @@ class VideoJob(Base):
     license_status: Mapped[str] = mapped_column(String(32), default="LICENSE_PENDING")
     qc_status: Mapped[str] = mapped_column(String(32), default="PENDING")
     approval_status: Mapped[str] = mapped_column(String(32), default="PENDING")
+    approved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    idempotency_key: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_analysis: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -64,6 +71,13 @@ class LicenseRecord(Base):
     proof_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     verification_date: Mapped[str | None] = mapped_column(String(64), nullable=True)
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    approval_status: Mapped[str] = mapped_column(String(32), default="PENDING")
+    owner_rights_holder: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approver: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class PublishedVideo(Base):
@@ -111,6 +125,37 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False
 def init_database() -> None:
     os.makedirs("data", exist_ok=True)
     Base.metadata.create_all(engine)
+    _ensure_legacy_columns()
+
+
+def _ensure_legacy_columns() -> None:
+    """Best-effort additive migration for existing SQLite/PostgreSQL databases."""
+    inspector = __import__("sqlalchemy").inspect(engine)
+    with engine.begin() as connection:
+        job_columns = {column["name"] for column in inspector.get_columns("video_jobs")}
+        for name, definition in {
+            "approved_by": "VARCHAR(255)",
+            "approved_at": "TIMESTAMP",
+            "lease_owner": "VARCHAR(255)",
+            "lease_until": "TIMESTAMP",
+            "next_retry_at": "TIMESTAMP",
+            "retry_count": "INTEGER",
+            "idempotency_key": "VARCHAR(255)",
+        }.items():
+            if name not in job_columns:
+                connection.exec_driver_sql(f'ALTER TABLE video_jobs ADD COLUMN {name} {definition}')
+        license_columns = {column["name"] for column in inspector.get_columns("license_records")}
+        for name, definition in {
+            "approval_status": "VARCHAR(32)",
+            "owner_rights_holder": "VARCHAR(255)",
+            "source_url": "VARCHAR(2048)",
+            "expires_at": "TIMESTAMP",
+            "revoked": "BOOLEAN",
+            "approved_at": "TIMESTAMP",
+            "approver": "VARCHAR(255)",
+        }.items():
+            if name not in license_columns:
+                connection.exec_driver_sql(f'ALTER TABLE license_records ADD COLUMN {name} {definition}')
 
 
 def get_session() -> Session:

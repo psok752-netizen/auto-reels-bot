@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from database import WorkerHeartbeat, get_session, init_database
 from app import run_automation_cycle
+from pipeline_jobs import recover_stale_jobs
 
 
 STOP_EVENT = threading.Event()
@@ -38,10 +39,17 @@ def main() -> None:
     interval = int(os.getenv("WORKER_INTERVAL_SECONDS", "86400"))
     while not STOP_EVENT.is_set():
         try:
+            recover_stale_jobs()
             run_automation_cycle()
         except Exception as exc:
             print(f"Worker cycle failed: {exc}", flush=True)
         STOP_EVENT.wait(interval)
+    with get_session() as session:
+        heartbeat = session.query(WorkerHeartbeat).filter_by(worker_id=WORKER_ID).one_or_none()
+        if heartbeat is not None:
+            heartbeat.status = "stopped"
+            heartbeat.last_seen = datetime.now(timezone.utc)
+            session.commit()
 
 
 if __name__ == "__main__":

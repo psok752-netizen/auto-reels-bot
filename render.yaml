@@ -24,6 +24,8 @@ services:
         sync: false
       - key: FORCE_HTTPS
         value: "true"
+      - key: AUTO_PUBLISH_REELS
+        value: "false"
       - key: GROQ_API_KEY
         sync: false
       - key: YOUTUBE_API_KEY
@@ -32,6 +34,8 @@ services:
         sync: false
       - key: TRANSLATE_SPACE_ID
         value: phalkh/Translate-Pro
+      - key: AUTO_PUBLISH_REELS
+        value: "false"
       - key: PAGE_ID
         sync: false
       - key: PAGE_ACCESS_TOKEN

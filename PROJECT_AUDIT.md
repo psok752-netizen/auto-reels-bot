@@ -50,6 +50,23 @@ Groq copy generation, Facebook Reels publishing, and JSON-based analytics histor
 - Local video cleanup prevents temporary files from accumulating.
 - Set a strong `DASHBOARD_PASSWORD` and `DASHBOARD_SECRET_KEY`.
 
+## Latest implementation audit
+
+- License records are persisted by video ID and re-read from the database before
+  download and publishing. Attached metadata alone is no longer sufficient.
+- The pipeline requires commercial use and modification permissions plus a
+  manually approved, unexpired, unrevoked license record.
+- Publishing remains disabled by default with `AUTO_PUBLISH_REELS=false`.
+- A job must be `READY_FOR_REVIEW`, then `APPROVED`, before it can enter
+  `PUBLISHING`. PUBLISHING is recorded before the Facebook API call.
+- FFmpeg/FFprobe are now called in the real pipeline before the review state.
+- SQLite and PostgreSQL additive schema initialization is implemented. PostgreSQL
+  should be used for production persistence.
+- Job claim leases, retry scheduling, stale lease recovery, and database heartbeat
+  fields are implemented in the database/job modules.
+- The Docker image contains FFmpeg/FFprobe and the web container no longer uses a
+  web-only process health check. Render workers use a separate process command.
+
 ## Deployment risks
 
 - Free Render plans can sleep and do not guarantee an always-on worker.

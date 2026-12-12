@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import yt_dlp
+from license_manager import LicenseError, verify_license
 
 PROJECT_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = PROJECT_DIR / "output"
@@ -135,12 +136,14 @@ def is_download_license_approved(url):
         license_data = candidate.get("license")
         if not isinstance(license_data, dict):
             return False
-        return (
-            license_data.get("approved") is True
-            and license_data.get("commercial_use") is True
-            and bool(str(license_data.get("license_url") or "").strip())
-            and bool(str(license_data.get("proof_url") or "").strip())
-        )
+        try:
+            verified = verify_license({
+                "video_id": str(candidate.get("video_id") or candidate.get("item_id") or ""),
+                "license": license_data,
+            })
+            return verified["approved"] is True
+        except LicenseError:
+            return False
     return False
 
 

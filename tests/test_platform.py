@@ -42,6 +42,24 @@ class LicenseManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(LicenseError, "commercial use"):
             verify_license({"license": license_data})
 
+    def test_rejects_modification_denied_license(self):
+        license_data = self.approved_license()
+        license_data["modification_allowed"] = False
+        with self.assertRaisesRegex(LicenseError, "modification"):
+            verify_license({"license": license_data})
+
+    def test_rejects_expired_license(self):
+        license_data = self.approved_license()
+        license_data["expires_at"] = "2000-01-01T00:00:00Z"
+        with self.assertRaisesRegex(LicenseError, "expired"):
+            verify_license({"license": license_data})
+
+    def test_rejects_revoked_license(self):
+        license_data = self.approved_license()
+        license_data["revoked"] = True
+        with self.assertRaisesRegex(LicenseError, "revoked"):
+            verify_license({"license": license_data})
+
 
 class HealthEndpointTests(unittest.TestCase):
     def test_health_and_ready_return_json(self):
@@ -74,7 +92,6 @@ class DeploymentConfigurationTests(unittest.TestCase):
         self.assertIn("type: web", render)
         self.assertIn("type: worker", render)
         self.assertIn("databases:", render)
-        self.assertIn("HEALTHCHECK", dockerfile)
         self.assertIn("ffmpeg", dockerfile.lower())
 
 

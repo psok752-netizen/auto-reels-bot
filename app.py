@@ -24,6 +24,7 @@ from license_manager import LicenseError, persist_license, verify_license
 from translation import TranslationUnavailable, generate_khmer_caption as generate_khmer_caption_service
 from translation import translate_video
 from facebook_publisher import FacebookPublishError, publish_reel
+from video_processor import process_vertical_video
 from database import PublishedVideo, init_database, get_session
 from pipeline_jobs import create_or_get_job, transition_job
 
@@ -117,12 +118,15 @@ def execute_pipeline():
             raise RuntimeError(f"Downloaded video is missing or empty: {raw_path}")
         print(f"Downloaded: {source_title} ({video_data['video_id']})")
         active_job_id = str(video_data["video_id"])
-        create_or_get_job(
+        existing_job, created = create_or_get_job(
             active_job_id,
             title=source_title,
             original_url=video_data.get("video_url") or video_data.get("link"),
             source_name="authorized local source",
         )
+        if not created and existing_job.status == "PUBLISHED":
+            print(f"Job already published: {active_job_id}")
+            return
         transition_job(active_job_id, "QUEUED", "Job accepted by pipeline")
 
         license_source = dict(video_data)
@@ -147,7 +151,15 @@ def execute_pipeline():
         if os.path.getsize(dubbed_path) == 0:
             raise RuntimeError(f"Translated video is empty: {dubbed_path}")
         print(f"Translation completed: {dubbed_path}")
-        transition_job(active_job_id, "READY_FOR_REVIEW", "Quality processing completed")
+        transition_job(active_job_id, "PROCESSING", "FFmpeg vertical processing started")
+        processed_path = str(Path(dubbed_path).with_name(f"{Path(dubbed_path).stem}_vertical.mp4"))
+        process_vertical_video(
+            str(dubbed_path),
+            processed_path,
+            width=int(os.getenv("OUTPUT_WIDTH", "1080")),
+            height=int(os.getenv("OUTPUT_HEIGHT", "1920")),
+        )
+        transition_job(active_job_id, "READY_FOR_REVIEW", "FFmpeg processing and FFprobe validation completed", final_path=processed_path)
 
         suggested_caption = (
             candidate.get("suggested_khmer_caption")
@@ -159,8 +171,28 @@ def execute_pipeline():
             if isinstance(suggested_caption, str) and suggested_caption.strip()
             else generate_khmer_caption(source_title)
         )
-        fb_vid_id = publish_to_facebook_reels(dubbed_path, caption)
-        transition_job(active_job_id, "PUBLISHING", "Facebook publish confirmed")
+        with get_session() as session:
+            job = session.query(__import__("database").VideoJob).filter_by(external_id=active_job_id).one()
+            if job.approval_status != "APPROVED":
+                print("Human approval required. Job remains READY_FOR_REVIEW.")
+                return
+            approved_by = job.approved_by
+        if os.getenv("AUTO_PUBLISH_REELS", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+            print("Automatic publishing is disabled. Job remains READY_FOR_REVIEW.")
+            return
+        verify_license({
+            "video_id": str(video_data["video_id"]),
+            "license": verified_license,
+        })
+        transition_job(active_job_id, "APPROVED", f"Human approval confirmed by {approved_by}", approval_status="APPROVED")
+        transition_job(active_job_id, "PUBLISHING", "Publishing to Facebook")
+        with get_session() as session:
+            existing_publish = session.query(PublishedVideo).filter_by(video_id=str(video_data["video_id"])).one_or_none()
+            if existing_publish is not None and existing_publish.facebook_video_id:
+                print(f"Duplicate publish prevented: Facebook ID {existing_publish.facebook_video_id}")
+                transition_job(active_job_id, "PUBLISHED", f"Already published as {existing_publish.facebook_video_id}")
+                return
+        fb_vid_id = publish_to_facebook_reels(processed_path, caption)
         print(f"SUCCESS! Published Reel ID: {fb_vid_id}")
 
         with get_session() as session:
@@ -196,9 +228,8 @@ def execute_pipeline():
                 pass
         raise
     finally:
-        for p in [raw_path, dubbed_path]:
-            if p and os.path.exists(p):
-                shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+        # Retain source and processed media; managed storage/retention owns cleanup.
+        pass
 
 
 def execute_discovery():

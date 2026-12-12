@@ -42,3 +42,16 @@ normalizes `postgres://` URLs to SQLAlchemy's supported `postgresql://` format.
 Create an HTTPS monitor for `https://YOUR-SERVICE.onrender.com/health`.
 Use 5-minute checks, HTTP(S) monitor type, and expected status 200.
 Configure email/SMS alerts. Do not create a fake `/health` pulse.
+
+## Manual production steps
+
+1. Provision PostgreSQL and set `DATABASE_URL` on web and worker services.
+2. Set strong dashboard credentials and session secret.
+3. Configure Facebook Page ID/access token, Groq, YouTube API, and optional
+   Hugging Face credentials.
+4. Run `python migrate.py`.
+5. Add and manually approve license records for every source.
+6. Leave `AUTO_PUBLISH_REELS=false` until human review is active.
+7. Approve a test job in the dashboard; only then enable automatic publishing
+   if desired.
+8. Configure UptimeRobot for the public HTTPS `/health` endpoint.

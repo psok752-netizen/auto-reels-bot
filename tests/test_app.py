@@ -2,6 +2,7 @@ import os
 import json
 import tempfile
 import unittest
+from unittest.mock import MagicMock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -139,6 +140,7 @@ class ExecutePipelineDiscoveryMetadataTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
+            pipeline_id = f"pipeline-test-{root.name}"
             raw_path = root / "raw.mp4"
             dubbed_path = root / "dubbed.mp4"
             raw_path.write_bytes(b"raw")
@@ -157,23 +159,39 @@ class ExecutePipelineDiscoveryMetadataTests(unittest.TestCase):
                     "GROQ_API_KEY": "test-groq-key",
                     "PAGE_ID": "test-page",
                     "PAGE_ACCESS_TOKEN": "test-page-token",
+                    "AUTO_PUBLISH_REELS": "true",
                 }, clear=True),
                 patch("app.fetch_authorized_video", return_value=({
                     "file_path": str(raw_path),
                     "title": "youtube-video-1",
-                    "video_id": "file-hash",
+                    "video_id": pipeline_id,
                 }, "authorized input")),
                 patch("app.translate_via_hf_space", return_value=str(dubbed_path)),
+                patch("app.process_vertical_video", return_value=str(dubbed_path)),
+                patch("app.get_session") as get_session,
                 patch("app.generate_khmer_caption") as generate_caption,
                 patch("app.publish_to_facebook_reels", return_value="facebook-id") as publish,
                 patch("app.load_config", return_value=config),
                 patch("app.save_config"),
             ):
+                db = get_session.return_value.__enter__.return_value
+                job = MagicMock()
+                job.approval_status = "APPROVED"
+                job.approved_by = "test-reviewer"
+                def query(model):
+                    result = MagicMock()
+                    if model.__name__ == "VideoJob":
+                        result.filter_by.return_value.one.return_value = job
+                        result.filter_by.return_value.one_or_none.return_value = job
+                    else:
+                        result.filter_by.return_value.one_or_none.return_value = None
+                    return result
+                db.query.side_effect = query
                 execute_pipeline()
 
         generate_caption.assert_not_called()
         publish.assert_called_once_with(
-            str(dubbed_path),
+            str(dubbed_path.with_name("dubbed_vertical.mp4")),
             "រឿងអាថ៌កំបាំង #AIStory",
         )
 

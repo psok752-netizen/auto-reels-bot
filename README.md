@@ -40,3 +40,9 @@ python worker.py
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+## Publishing gate
+
+Automatic publishing is disabled with `AUTO_PUBLISH_REELS=false`. Human review
+must set a job to `APPROVED` through the dashboard/API, and the license is
+validated again immediately before the Facebook publish operation.

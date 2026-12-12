@@ -13,3 +13,10 @@ cookies*.txt
 data/
 temp_videos/
 output/*.tmp
+.venv/
+venv/
+__pycache__/
+*.zip
+input_videos/
+output/
+.pytest_cache/

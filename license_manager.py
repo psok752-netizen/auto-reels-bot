@@ -12,7 +12,35 @@ class LicenseError(RuntimeError):
 
 
 def verify_license(video: Mapping[str, Any]) -> dict[str, Any]:
-    license_data = video.get("license")
+    video_id = str(video.get("video_id") or video.get("id") or "").strip()
+    if video_id:
+        with get_session() as session:
+            record = session.query(LicenseRecord).filter_by(video_id=video_id).one_or_none()
+            if record is not None:
+                license_data = {
+                    "source_name": record.source_name,
+                    "creator": record.creator,
+                    "owner_rights_holder": record.owner_rights_holder,
+                    "source_url": record.source_url,
+                    "license_type": record.license_type,
+                    "license_url": record.license_url,
+                    "commercial_use": record.commercial_use,
+                    "modification_allowed": record.modification_allowed,
+                    "attribution_requirements": record.attribution_requirements,
+                    "proof_url": record.proof_url,
+                    "approved": record.approved,
+                    "approval_status": record.approval_status,
+                    "expires_at": record.expires_at.isoformat() if record.expires_at else None,
+                    "revoked": record.revoked,
+                    "verified_by": record.verified_by,
+                }
+            else:
+                license_data = None
+    else:
+        license_data = None
+
+    if license_data is None:
+        license_data = video.get("license")
     if not isinstance(license_data, Mapping):
         license_path = video.get("license_path")
         if license_path:
@@ -42,8 +70,22 @@ def verify_license(video: Mapping[str, Any]) -> dict[str, Any]:
         raise LicenseError(f"License metadata missing: {', '.join(missing)}")
     if license_data.get("commercial_use") is not True:
         raise LicenseError("License does not explicitly permit commercial use.")
+    if license_data.get("modification_allowed") is not True:
+        raise LicenseError("License does not explicitly permit modification.")
     if license_data.get("approved") is not True:
         raise LicenseError("License approval is pending.")
+    if license_data.get("revoked") is True:
+        raise LicenseError("License has been revoked.")
+    expires_at = license_data.get("expires_at")
+    if expires_at:
+        try:
+            expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if expiry <= datetime.now(timezone.utc):
+                raise LicenseError("License has expired.")
+        except ValueError as exc:
+            raise LicenseError("License expiration timestamp is invalid.") from exc
 
     license_url = str(license_data["license_url"]).strip()
     proof_url = str(license_data["proof_url"]).strip()
@@ -66,6 +108,12 @@ def persist_license(video_id: str, license_data: Mapping[str, Any]) -> None:
             session.add(record)
         record.source_name = str(license_data.get("source_name") or "")
         record.creator = str(license_data.get("creator") or "")
+        record.owner_rights_holder = str(
+            license_data.get("owner_rights_holder") or license_data.get("creator") or ""
+        )
+        record.source_url = str(
+            license_data.get("source_url") or license_data.get("license_url") or ""
+        )
         record.license_type = str(license_data.get("license_type") or "")
         record.license_url = str(license_data.get("license_url") or "")
         record.attribution_requirements = str(
@@ -77,6 +125,20 @@ def persist_license(video_id: str, license_data: Mapping[str, Any]) -> None:
         record.proof_url = str(license_data.get("proof_url") or "")
         record.verification_date = str(license_data.get("verification_date") or "")
         record.approved = bool(license_data.get("approved"))
+        record.approval_status = "APPROVED" if record.approved else "PENDING"
+        record.revoked = bool(license_data.get("revoked"))
+        record.approver = str(license_data.get("verified_by") or "")
+        if record.approved:
+            record.approved_at = datetime.now(timezone.utc)
+        expires_at = license_data.get("expires_at")
+        if expires_at:
+            try:
+                expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                record.expires_at = expiry
+            except ValueError:
+                record.expires_at = None
         session.commit()
 
 
