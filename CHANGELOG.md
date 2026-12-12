@@ -41,3 +41,9 @@
 - Added bounded retry scheduling after failed automation cycles.
 - Requested JSON-object output for Groq ranking and limited the response to the
   configured top-ranked candidate count.
+
+
+## Queue processing during YouTube quota cooldown
+- Worker continues to process one persisted, already-downloaded database job on each poll while YouTube discovery is paused.
+- Queued/retry jobs are claimed with a database lease and pass through the existing license verification, translation, video processing, review, and publishing workflow.
+- Missing source media is marked FAILED with a recoverable message instead of silently stalling the queue.

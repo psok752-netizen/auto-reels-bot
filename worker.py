@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 from database import WorkerHeartbeat, get_session, init_database
-from app import execute_pipeline, publish_approved_jobs, run_automation_cycle
+from app import execute_pipeline, process_next_queued_job, publish_approved_jobs, run_automation_cycle
 from auto_downloader import process_pending_links
 from pipeline_jobs import recover_stale_jobs
 from video_scraper import has_authorized_video
@@ -74,7 +74,8 @@ def main() -> None:
         else:
             try:
                 downloaded_count = process_pending_links()
-                if downloaded_count or has_authorized_video():
+                queued_processed = process_next_queued_job(WORKER_ID)
+                if not queued_processed and (downloaded_count or has_authorized_video()):
                     execute_pipeline()
             except Exception as exc:
                 print(f"Pending-job processing failed: {exc}", flush=True)

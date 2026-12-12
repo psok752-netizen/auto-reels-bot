@@ -52,6 +52,7 @@ class WorkerStartupTests(unittest.TestCase):
             patch("worker.recover_stale_jobs"),
             patch("worker.run_automation_cycle", side_effect=RuntimeError("AI response invalid")),
             patch("worker.process_pending_links", return_value=0),
+            patch("worker.process_next_queued_job", return_value=False) as process_queue,
             patch("worker.has_authorized_video", return_value=False) as has_video,
             patch("worker.execute_pipeline") as pipeline,
         ):
@@ -61,6 +62,7 @@ class WorkerStartupTests(unittest.TestCase):
             worker.main()
 
         self.assertEqual(stop_event.wait_count, 2)
+        process_queue.assert_called_once_with(worker.WORKER_ID)
         has_video.assert_called_once_with()
         pipeline.assert_not_called()
 

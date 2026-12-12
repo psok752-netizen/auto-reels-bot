@@ -23,7 +23,7 @@ from translation import translate_video
 from facebook_publisher import publish_reel
 from video_processor import process_vertical_video
 from database import JobEvent, PublishedVideo, VideoJob, init_database, get_session
-from pipeline_jobs import claim_approved_job, create_or_get_job, transition_job
+from pipeline_jobs import claim_approved_job, claim_next_job, create_or_get_job, transition_job
 
 GRAPH_API_VERSION = "v21.0"
 AUTO_INTERVAL_SECONDS = 24 * 60 * 60
@@ -83,7 +83,7 @@ def _find_youtube_candidate(video_id):
     )
 
 
-def execute_pipeline():
+def execute_pipeline(video_data=None):
     raw_path = None
     active_job_id = None
     try:
@@ -96,7 +96,8 @@ def execute_pipeline():
             raise RuntimeError(f"Missing required GitHub secrets: {', '.join(missing)}")
 
         print("Starting automated Reels pipeline...")
-        video_data, _used_kw = fetch_authorized_video()
+        if video_data is None:
+            video_data, _used_kw = fetch_authorized_video()
         if not video_data:
             print("No eligible source video is currently available.")
             return
@@ -122,6 +123,7 @@ def execute_pipeline():
             "DISCOVERED",
             "LICENSE_PENDING",
             "LICENSE_APPROVED",
+            "DOWNLOADING",
         }:
             print(f"Job already in state {existing_job.status}; leaving it unchanged.")
             return
@@ -143,13 +145,22 @@ def execute_pipeline():
             )
             print(f"License review required for {active_job_id}: {exc}")
             return
-        transition_job(
-            active_job_id,
-            "LICENSE_APPROVED",
-            "Database license verified; commercial reuse and modification allowed",
-            license_status="LICENSE_APPROVED",
-        )
-        transition_job(active_job_id, "DOWNLOADING", "Authorized local source selected")
+        current_status = existing_job.status
+        if current_status != "DOWNLOADING":
+            transition_job(
+                active_job_id,
+                "LICENSE_APPROVED",
+                "Database license verified; commercial reuse and modification allowed",
+                license_status="LICENSE_APPROVED",
+            )
+            transition_job(active_job_id, "DOWNLOADING", "Authorized local source selected")
+        else:
+            transition_job(
+                active_job_id,
+                "DOWNLOADING",
+                "Queued job claimed; database license verified",
+                license_status="LICENSE_APPROVED",
+            )
         transition_job(active_job_id, "DOWNLOADED", "Source media is available for processing")
         transition_job(active_job_id, "PROCESSING", "Translation and video processing started")
         transition_job(active_job_id, "TRANSLATING", "Khmer translation started")
@@ -195,6 +206,36 @@ def execute_pipeline():
             transition_job(active_job_id, "FAILED", str(exc))
         raise
 
+
+
+def process_next_queued_job(worker_id="worker") -> bool:
+    """Process one already-downloaded database job without requiring YouTube search."""
+    job = claim_next_job(worker_id)
+    if job is None:
+        return False
+
+    raw_path = job.raw_path
+    if not raw_path or not os.path.isfile(raw_path) or os.path.getsize(raw_path) == 0:
+        transition_job(
+            job.external_id,
+            "FAILED",
+            "Queued job media file is missing or empty; restore the source file and retry.",
+        )
+        print(f"Queued job {job.external_id} cannot run: source media is unavailable.")
+        return True
+
+    video_data = {
+        "video_id": job.external_id,
+        "title": job.title or job.external_id,
+        "file_path": raw_path,
+        "video_url": job.original_url,
+        "link": job.original_url,
+    }
+    try:
+        execute_pipeline(video_data=video_data)
+    except Exception as exc:
+        print(f"Queued job {job.external_id} failed during processing: {exc}", flush=True)
+    return True
 
 def publish_approved_jobs(worker_id="worker") -> int:
     if os.getenv("AUTO_PUBLISH_REELS", "false").strip().lower() not in {

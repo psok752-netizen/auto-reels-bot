@@ -33,3 +33,7 @@ database. Check SIGTERM/restart logs and paid-plan availability.
 ## YouTube Data API HTTP 403/429 quota exceeded
 
 `search.list` consumes 100 quota units per request. If the daily Search Queries quota is exhausted, redeploying the Render service will not reset the quota. The worker now recognizes daily quota exhaustion and pauses discovery for `YOUTUBE_QUOTA_COOLDOWN_SECONDS` (default 86400 seconds) instead of retrying every few minutes. Pending downloads and approved publishing checks can continue during this pause. Check the YouTube project quota in Google Cloud Console and reduce the number of configured search keywords/cycles if needed. The daily quota reset is based on Pacific Time.
+
+
+### YouTube quota exhausted but existing jobs should continue
+The worker pauses only YouTube discovery when the daily Search API quota is exhausted. It continues checking approved publishing jobs, downloading already-listed approved links, and claiming one persisted QUEUED / LICENSE_APPROVED / RETRY_PENDING job per worker poll. Jobs still require a valid database license record and an available source media file.
