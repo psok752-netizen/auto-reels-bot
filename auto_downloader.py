@@ -67,17 +67,17 @@ def download_video(url):
     #if candidate is None:
     #    raise PermissionError("A persisted, approved commercial license is required before download.")
         options = {
-        "outtmpl": str(INPUT_DIR / "%(id)s.%(ext)s"),
-        "format": "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]",
-        "merge_output_format": "mp4",
-        "paths": {"temp": str(DOWNLOAD_TEMP_DIR)},
-        "noplaylist": True,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "ios"],
-            }
-        },
-    }
+            "outtmpl": str(INPUT_DIR / "%(id)s.%(ext)s"),
+            "format": "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]",
+            "merge_output_format": "mp4",
+            "paths": {"temp": str(DOWNLOAD_TEMP_DIR)},
+            "noplaylist": True,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android", "ios"],
+                }
+            },
+        }
     cookies_file = os.environ.get(COOKIES_FILE_ENV, "").strip()
     if cookies_file:
         cookies_path = Path(cookies_file).expanduser()
