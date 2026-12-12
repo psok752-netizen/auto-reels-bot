@@ -15,14 +15,6 @@
     {
       "term": "AI动画故事",
       "weight": 1.0
-    },
-    {
-      "term": "AI悬疑故事",
-      "weight": 1.0
-    },
-    {
-      "term": "末日生存 AI",
-      "weight": 1.0
     }
   ],
   "downloaded_ids": [
