@@ -18,12 +18,12 @@ WORKER_ID = os.getenv("RENDER_SERVICE_ID", str(uuid.uuid4()))
 def heartbeat() -> None:
     while not STOP_EVENT.is_set():
         with get_session() as session:
-            heartbeat = session.query(WorkerHeartbeat).filter_by(worker_id=WORKER_ID).one_or_none()
-            if heartbeat is None:
-                heartbeat = WorkerHeartbeat(worker_id=WORKER_ID)
-                session.add(heartbeat)
-            heartbeat.last_seen = datetime.now(timezone.utc)
-            heartbeat.status = "running"
+            heartbeat_record = session.query(WorkerHeartbeat).filter_by(worker_id=WORKER_ID).one_or_none()
+            if heartbeat_record is None:
+                heartbeat_record = WorkerHeartbeat(worker_id=WORKER_ID)
+                session.add(heartbeat_record)
+            heartbeat_record.last_seen = datetime.now(timezone.utc)
+            heartbeat_record.status = "running"
             session.commit()
         STOP_EVENT.wait(30)
 
@@ -62,10 +62,10 @@ def main() -> None:
 
         STOP_EVENT.wait(min(15, max(1, next_cycle_at - time.monotonic())))
     with get_session() as session:
-        heartbeat = session.query(WorkerHeartbeat).filter_by(worker_id=WORKER_ID).one_or_none()
-        if heartbeat is not None:
-            heartbeat.status = "stopped"
-            heartbeat.last_seen = datetime.now(timezone.utc)
+        heartbeat_record = session.query(WorkerHeartbeat).filter_by(worker_id=WORKER_ID).one_or_none()
+        if heartbeat_record is not None:
+            heartbeat_record.status = "stopped"
+            heartbeat_record.last_seen = datetime.now(timezone.utc)
             session.commit()
 
 

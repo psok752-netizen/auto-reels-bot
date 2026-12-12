@@ -4,6 +4,7 @@ __pycache__/
 temp_videos/
 processed_videos.json
 cookies*.txt
+*_cookies*.txt
 .env
 .env.*
 !.env.example
