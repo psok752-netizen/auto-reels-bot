@@ -9,6 +9,7 @@ from database import WorkerHeartbeat, get_session, init_database
 from app import execute_pipeline, publish_approved_jobs, run_automation_cycle
 from auto_downloader import process_pending_links
 from pipeline_jobs import recover_stale_jobs
+from video_scraper import has_authorized_video
 
 
 STOP_EVENT = threading.Event()
@@ -38,6 +39,10 @@ def main() -> None:
     signal.signal(signal.SIGINT, stop_handler)
     threading.Thread(target=heartbeat, name="worker-heartbeat", daemon=True).start()
     interval = max(60, int(os.getenv("WORKER_INTERVAL_SECONDS", "86400")))
+    retry_interval = min(
+        interval,
+        max(60, int(os.getenv("WORKER_RETRY_SECONDS", "300"))),
+    )
     next_cycle_at = 0.0
     while not STOP_EVENT.is_set():
         try:
@@ -52,11 +57,14 @@ def main() -> None:
                 run_automation_cycle()
             except Exception as exc:
                 print(f"Worker cycle failed: {exc}", flush=True)
-            next_cycle_at = time.monotonic() + interval
+                next_cycle_at = time.monotonic() + retry_interval
+            else:
+                next_cycle_at = time.monotonic() + interval
         else:
             try:
-                process_pending_links()
-                execute_pipeline()
+                downloaded_count = process_pending_links()
+                if downloaded_count or has_authorized_video():
+                    execute_pipeline()
             except Exception as exc:
                 print(f"Pending-job processing failed: {exc}", flush=True)
 

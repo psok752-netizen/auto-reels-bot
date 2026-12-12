@@ -77,6 +77,9 @@ Groq copy generation, Facebook Reels publishing, and JSON-based analytics histor
   worker polls pending approved sources and publishing jobs between discovery runs.
 - Uncertain Facebook publish outcomes stay in `PUBLISHING` and are not retried
   automatically; they require manual reconciliation.
+- Worker polling no longer repeatedly starts empty video processing cycles.
+  Failed discovery cycles retry after a bounded delay, and Groq ranking requests
+  use strict JSON-schema response mode.
 
 ## Deployment risks
 

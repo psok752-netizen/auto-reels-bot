@@ -155,6 +155,7 @@ def process_pending_links(downloaded_this_run=None):
     ensure_directories()
     if downloaded_this_run is None:
         downloaded_this_run = set()
+    successful_downloads = 0
     downloaded_links = _read_history() | downloaded_this_run
     try:
         contents = _read_links(URL_LIST_FILE)
@@ -174,6 +175,7 @@ def process_pending_links(downloaded_this_run=None):
             continue
 
         downloaded_this_run.add(url)
+        successful_downloads += 1
         try:
             with HISTORY_FILE.open("a", encoding="utf-8") as history_file:
                 history_file.write(f"{url}\n")
@@ -181,6 +183,7 @@ def process_pending_links(downloaded_this_run=None):
             print(f"Downloaded {url}, but could not save its history: {exc}")
         else:
             print(f"Downloaded video from {url}")
+    return successful_downloads
 
 
 def is_download_license_approved(url):

@@ -29,6 +29,41 @@ class WorkerStartupTests(unittest.TestCase):
         )
         thread.return_value.start.assert_called_once_with()
 
+    def test_failed_discovery_does_not_run_empty_pipeline_on_each_poll(self):
+        class StopAfterSecondPoll:
+            def __init__(self):
+                self.wait_count = 0
+
+            def is_set(self):
+                return self.wait_count >= 2
+
+            def wait(self, _seconds):
+                self.wait_count += 1
+                return True
+
+        stop_event = StopAfterSecondPoll()
+        with (
+            patch.object(worker, "STOP_EVENT", stop_event),
+            patch("worker.init_database"),
+            patch("worker.signal.signal"),
+            patch("worker.threading.Thread"),
+            patch("worker.get_session") as get_session,
+            patch("worker.publish_approved_jobs"),
+            patch("worker.recover_stale_jobs"),
+            patch("worker.run_automation_cycle", side_effect=RuntimeError("AI response invalid")),
+            patch("worker.process_pending_links", return_value=0),
+            patch("worker.has_authorized_video", return_value=False) as has_video,
+            patch("worker.execute_pipeline") as pipeline,
+        ):
+            db_session = get_session.return_value.__enter__.return_value
+            db_session.query.return_value.filter_by.return_value.one_or_none.return_value = None
+
+            worker.main()
+
+        self.assertEqual(stop_event.wait_count, 2)
+        has_video.assert_called_once_with()
+        pipeline.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

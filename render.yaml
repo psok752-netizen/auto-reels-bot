@@ -52,6 +52,8 @@ services:
           property: connectionString
       - key: WORKER_INTERVAL_SECONDS
         value: "86400"
+      - key: WORKER_RETRY_SECONDS
+        value: "300"
       - key: GROQ_API_KEY
         sync: false
       - key: YOUTUBE_API_KEY

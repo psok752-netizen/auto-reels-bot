@@ -145,3 +145,49 @@ def fetch_authorized_video(min_dur=15, max_dur=65):
         }, "authorized input"
 
     return None, "No unprocessed MP4 in input_videos is within the allowed duration."
+
+
+def has_authorized_video(min_dur=15, max_dur=65):
+    from database import VideoJob, get_session
+    from license_manager import LicenseError, verify_license
+
+    os.makedirs(INPUT_DIR, exist_ok=True)
+    video_files = sorted(
+        (
+            path for path in Path(INPUT_DIR).iterdir()
+            if path.is_file() and path.suffix.lower() == ".mp4"
+        ),
+        key=lambda path: path.name.lower(),
+    )
+    downloaded_ids = set(load_config().get("downloaded_ids", []))
+    ffprobe_path = shutil.which("ffprobe")
+    if not ffprobe_path:
+        raise RuntimeError("ffprobe is required; install FFmpeg before running the pipeline.")
+
+    for source_path in video_files:
+        video_id = _file_id(source_path)
+        if video_id in downloaded_ids:
+            continue
+        with get_session() as session:
+            job = session.query(VideoJob).filter_by(external_id=video_id).one_or_none()
+            if job is not None and job.status not in {
+                "DISCOVERED",
+                "LICENSE_PENDING",
+                "LICENSE_APPROVED",
+            }:
+                continue
+        try:
+            duration = _get_video_duration(str(source_path), ffprobe_path)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if not min_dur <= duration <= max_dur:
+            continue
+        try:
+            verify_license(
+                {"video_id": video_id},
+                require_database_record=True,
+            )
+        except LicenseError:
+            continue
+        return True
+    return False

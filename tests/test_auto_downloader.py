@@ -65,8 +65,9 @@ class ProcessPendingLinksTests(unittest.TestCase):
 
     @patch("auto_downloader.download_video")
     def test_skips_recorded_links_and_downloads_each_new_link_once(self, download):
-        auto_downloader.process_pending_links()
+        downloaded_count = auto_downloader.process_pending_links()
 
+        self.assertEqual(downloaded_count, 1)
         download.assert_called_once_with(self.new_url)
         self.assertEqual(
             self.history_file.read_text(encoding="utf-8").splitlines(),

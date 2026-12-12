@@ -33,3 +33,10 @@
   successful Facebook post IDs and URLs.
 - Prevented automatic retries after uncertain Facebook publish outcomes.
 - Added end-to-end regression tests for license review through worker publishing.
+
+## 2.2.1
+
+- Fixed Worker polling so it only retries the processing pipeline when a
+  database-approved source is available or a licensed download completed.
+- Added bounded retry scheduling after failed automation cycles.
+- Requested strict JSON-schema output for Groq video ranking.

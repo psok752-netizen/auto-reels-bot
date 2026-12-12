@@ -250,6 +250,11 @@ class YouTubeAiRankingTests(unittest.TestCase):
         prompt = groq_class.return_value.chat.completions.create.call_args.kwargs[
             "messages"
         ][0]["content"]
+        response_format = groq_class.return_value.chat.completions.create.call_args.kwargs[
+            "response_format"
+        ]
+        self.assertEqual(response_format["type"], "json_schema")
+        self.assertTrue(response_format["json_schema"]["strict"])
 
         self.assertIn("A mysterious story #Shorts", prompt)
         self.assertIn("Khmer-speaking", prompt)

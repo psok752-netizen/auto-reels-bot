@@ -322,6 +322,41 @@ Candidates:
     completion = client.chat.completions.create(
         model=GROQ_MODEL,
         messages=[{"role": "user", "content": prompt}],
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "youtube_video_ranking",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "ranked": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "video_id": {"type": "string"},
+                                    "viral_score": {"type": "integer"},
+                                    "reason": {"type": "string"},
+                                    "khmer_title": {"type": "string"},
+                                    "khmer_caption": {"type": "string"},
+                                },
+                                "required": [
+                                    "video_id",
+                                    "viral_score",
+                                    "reason",
+                                    "khmer_title",
+                                    "khmer_caption",
+                                ],
+                                "additionalProperties": False,
+                            },
+                        },
+                    },
+                    "required": ["ranked"],
+                    "additionalProperties": False,
+                },
+            },
+        },
         temperature=0.2,
         max_tokens=3000,
     )
