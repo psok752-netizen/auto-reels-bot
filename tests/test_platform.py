@@ -197,6 +197,8 @@ class DeploymentConfigurationTests(unittest.TestCase):
         self.assertIn("type: web", render)
         self.assertIn("type: worker", render)
         self.assertIn("databases:", render)
+        self.assertIn("dockerCommand: python worker.py", render)
+        self.assertNotIn("startCommand: python worker.py", render)
         self.assertIn("ffmpeg", dockerfile.lower())
 
 

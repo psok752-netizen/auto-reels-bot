@@ -34,8 +34,6 @@ services:
         sync: false
       - key: TRANSLATE_SPACE_ID
         value: phalkh/Translate-Pro
-      - key: AUTO_PUBLISH_REELS
-        value: "false"
       - key: PAGE_ID
         sync: false
       - key: PAGE_ACCESS_TOKEN
@@ -46,7 +44,7 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: starter
-    startCommand: python worker.py
+    dockerCommand: python worker.py
     envVars:
       - key: DATABASE_URL
         fromDatabase:
