@@ -2,3 +2,5 @@
 __pycache__/
 *.pyc
 temp_videos/
+processed_videos.json
+cookies*.txt

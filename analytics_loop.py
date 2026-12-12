@@ -32,7 +32,7 @@ def evolve_keywords_with_groq(top_keywords):
     These search keywords produced high-performing viral short story videos on Facebook Reels:
     {', '.join(top_keywords)}
     
-    Generate 2 new related YouTube/Douyin search queries (1 in English, 1 in Chinese) for creepy, sci-fi, or mystery AI short animated stories (15-60s).
+    Generate 2 new related YouTube Shorts search queries (1 in English, 1 in Chinese) for creepy, sci-fi, or mystery AI short animated stories (under 60s).
     Return ONLY a JSON array of strings. Example: ["new query 1", "新关键词 2"]
     """
     try:

@@ -1,10 +1,50 @@
 {
   "keywords": [
-    {"term": "AI story animation shorts", "weight": 1.0},
-    {"term": "AI 奇幻故事 短片", "weight": 1.0},
-    {"term": "creepy rules to survive animation shorts", "weight": 1.0},
-    {"term": "AI 悬疑故事 动画", "weight": 1.0}
+    {
+      "term": "AI故事",
+      "weight": 1.0
+    },
+    {
+      "term": "AI短剧",
+      "weight": 1.0
+    },
+    {
+      "term": "AI恐怖故事",
+      "weight": 1.0
+    },
+    {
+      "term": "AI动画故事",
+      "weight": 1.0
+    },
+    {
+      "term": "AI悬疑故事",
+      "weight": 1.0
+    },
+    {
+      "term": "末日生存 AI",
+      "weight": 1.0
+    }
   ],
-  "downloaded_ids": [],
-  "published_videos": []
+  "downloaded_ids": [
+    "21d9e881b739b9d8",
+    "b8a4f6c9d8f9c273"
+  ],
+  "published_videos": [
+    {
+      "fb_video_id": "2319998658563480",
+      "source_id": "21d9e881b739b9d8",
+      "keyword": "authorized input",
+      "timestamp": 1797042988.9388275,
+      "checked": false,
+      "views_24h": 0
+    },
+    {
+      "fb_video_id": "29575209128756927",
+      "source_id": "b8a4f6c9d8f9c273",
+      "keyword": "authorized input",
+      "timestamp": 1797043745.1955023,
+      "checked": false,
+      "views_24h": 0
+    }
+  ]
 }

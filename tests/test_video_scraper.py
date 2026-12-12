@@ -1,49 +1,100 @@
-import unittest
 import os
+import tempfile
+import unittest
 from unittest.mock import patch
 
-from video_scraper import extract_video_id, temporary_youtube_cookiefile
+from video_scraper import _file_id, fetch_authorized_video, load_config
 
 
-class ExtractVideoIdTests(unittest.TestCase):
-    def test_extracts_youtube_watch_id_without_query_string(self):
+class FetchAuthorizedVideoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.input_dir = os.path.join(self.temp_dir.name, "input_videos")
+        self.temp_output_dir = os.path.join(self.temp_dir.name, "temp")
+        os.makedirs(self.input_dir)
+        os.makedirs(self.temp_output_dir)
+        self.source_path = os.path.join(self.input_dir, "licensed_clip.mp4")
+        with open(self.source_path, "wb") as source_file:
+            source_file.write(b"test video bytes")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_uses_chinese_ai_story_keywords_when_config_is_missing(self):
+        with patch(
+            "video_scraper.CONFIG_FILE",
+            os.path.join(self.temp_dir.name, "missing_keywords_config.json"),
+        ):
+            config = load_config()
+
         self.assertEqual(
-            extract_video_id("https://www.youtube.com/watch?v=abc_123"),
-            "abc_123",
+            config["keywords"],
+            [
+                {"term": "AI故事", "weight": 1.0},
+                {"term": "AI短剧", "weight": 1.0},
+                {"term": "AI恐怖故事", "weight": 1.0},
+                {"term": "AI动画故事", "weight": 1.0},
+                {"term": "AI悬疑故事", "weight": 1.0},
+                {"term": "末日生存 AI", "weight": 1.0},
+            ],
         )
 
-    def test_extracts_youtube_shorts_id(self):
-        self.assertEqual(
-            extract_video_id("https://www.youtube.com/shorts/abc_123"),
-            "abc_123",
-        )
+    def test_selects_and_copies_an_eligible_video_without_removing_source(self):
+        with (
+            patch("video_scraper.INPUT_DIR", self.input_dir),
+            patch("video_scraper.TEMP_DIR", self.temp_output_dir),
+            patch("video_scraper.load_config", return_value={"downloaded_ids": []}),
+            patch("video_scraper.shutil.which", return_value="ffprobe"),
+            patch("video_scraper._get_video_duration", return_value=30),
+        ):
+            video_data, source_label = fetch_authorized_video()
 
-    def test_extracts_short_youtube_url_id(self):
-        self.assertEqual(extract_video_id("https://youtu.be/abc_123"), "abc_123")
+        self.assertEqual(source_label, "authorized input")
+        self.assertEqual(video_data["title"], "licensed_clip")
+        self.assertEqual(video_data["video_id"], _file_id(self.source_path))
+        self.assertTrue(os.path.isfile(video_data["file_path"]))
+        self.assertTrue(os.path.isfile(self.source_path))
+        with open(video_data["file_path"], "rb") as copied_file:
+            self.assertEqual(copied_file.read(), b"test video bytes")
 
-    def test_extracts_tiktok_video_id(self):
-        self.assertEqual(
-            extract_video_id("https://www.tiktok.com/@creator/video/123456789"),
-            "123456789",
-        )
+    def test_skips_videos_that_were_already_published(self):
+        video_id = _file_id(self.source_path)
+        with (
+            patch("video_scraper.INPUT_DIR", self.input_dir),
+            patch("video_scraper.TEMP_DIR", self.temp_output_dir),
+            patch(
+                "video_scraper.load_config",
+                return_value={"downloaded_ids": [video_id]},
+            ),
+            patch("video_scraper.shutil.which", return_value="ffprobe"),
+            patch("video_scraper._get_video_duration", return_value=30),
+        ):
+            video_data, message = fetch_authorized_video()
 
-    def test_cookie_file_is_temporary_and_uses_secret_contents(self):
-        cookie_data = (
-            "# Netscape HTTP Cookie File\n"
-            ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\tplaceholder\n"
-        )
-        with patch.dict(os.environ, {"YOUTUBE_COOKIES": cookie_data}):
-            with temporary_youtube_cookiefile() as cookie_path:
-                self.assertTrue(os.path.isfile(cookie_path))
-                with open(cookie_path, encoding="utf-8") as cookie_file:
-                    self.assertEqual(cookie_file.read(), cookie_data)
-            self.assertFalse(os.path.exists(cookie_path))
+        self.assertIsNone(video_data)
+        self.assertIn("No unprocessed MP4", message)
 
-    def test_rejects_non_netscape_cookie_data(self):
-        with patch.dict(os.environ, {"YOUTUBE_COOKIES": "not a cookie file"}):
-            with self.assertRaisesRegex(RuntimeError, "Netscape-format"):
-                with temporary_youtube_cookiefile():
-                    pass
+    def test_skips_videos_outside_the_reel_duration_range(self):
+        with (
+            patch("video_scraper.INPUT_DIR", self.input_dir),
+            patch("video_scraper.TEMP_DIR", self.temp_output_dir),
+            patch("video_scraper.load_config", return_value={"downloaded_ids": []}),
+            patch("video_scraper.shutil.which", return_value="ffprobe"),
+            patch("video_scraper._get_video_duration", return_value=80),
+        ):
+            video_data, message = fetch_authorized_video()
+
+        self.assertIsNone(video_data)
+        self.assertIn("No unprocessed MP4", message)
+
+    def test_reports_missing_ffprobe(self):
+        with (
+            patch("video_scraper.INPUT_DIR", self.input_dir),
+            patch("video_scraper.TEMP_DIR", self.temp_output_dir),
+            patch("video_scraper.shutil.which", return_value=None),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "ffprobe is required"):
+                fetch_authorized_video()
 
 
 if __name__ == "__main__":
