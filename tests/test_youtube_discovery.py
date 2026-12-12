@@ -253,11 +253,11 @@ class YouTubeAiRankingTests(unittest.TestCase):
         response_format = groq_class.return_value.chat.completions.create.call_args.kwargs[
             "response_format"
         ]
-        self.assertEqual(response_format["type"], "json_schema")
-        self.assertTrue(response_format["json_schema"]["strict"])
+        self.assertEqual(response_format, {"type": "json_object"})
 
         self.assertIn("A mysterious story #Shorts", prompt)
         self.assertIn("Khmer-speaking", prompt)
+        self.assertIn("Select at most", prompt)
         self.assertEqual(ranked[0]["viral_score"], 92)
         self.assertEqual(ranked[0]["ai_score"], 92)
         self.assertEqual(ranked[0]["suggested_khmer_title"], "រឿងអាថ៌កំបាំង")
@@ -281,6 +281,21 @@ class YouTubeAiRankingTests(unittest.TestCase):
         ]
 
         with self.assertRaisesRegex(RuntimeError, "valid YouTube video rankings"):
+            rank_candidates_with_ai([{
+                "video_id": "video-1",
+                "title": "Story",
+                "stats": {"views": 0, "likes": 0, "comments": 0},
+            }], "test-groq-key")
+
+    @patch("youtube_discovery.Groq")
+    def test_reports_truncated_ranking_response(self, groq_class):
+        choice = Mock(
+            finish_reason="length",
+            message=Mock(content='{"ranked": []}'),
+        )
+        groq_class.return_value.chat.completions.create.return_value.choices = [choice]
+
+        with self.assertRaisesRegex(RuntimeError, "response was truncated"):
             rank_candidates_with_ai([{
                 "video_id": "video-1",
                 "title": "Story",

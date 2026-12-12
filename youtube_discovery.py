@@ -307,13 +307,14 @@ fantasy shorts. Use only the supplied titles, descriptions, upload dates, and
 public view/like/comment counts. Do not claim that you watched the videos or
 that a hashtag proves vertical aspect ratio. A #Shorts mention is only a hint.
 
-For each supplied video, return a viral_score from 0 to 100, a concise reason,
-a catchy Khmer title, and a short Khmer caption that does not invent plot details.
-Include these hashtags in the Khmer caption: #រឿងនិទានAI #រឿងអាថ៌កំបាំង
-#ReelsKH #AIStory.
-Return JSON only:
+Select at most {min(limit, len(compact_candidates))} highest-potential supplied
+videos and rank them best first. Return one entry for each selected video only.
+For each entry, return a viral_score from 0 to 100, a concise reason, a catchy
+Khmer title, and a short Khmer caption that does not invent plot details. Include
+these hashtags in the Khmer caption: #រឿងនិទានAI #រឿងអាថ៌កំបាំង #ReelsKH #AIStory.
+Return a valid JSON object only. Use this exact shape and include only supplied
+video_id values:
 {{"ranked":[{{"video_id":"...","viral_score":0,"reason":"...","khmer_title":"...","khmer_caption":"..."}}]}}
-Include only supplied video_id values and rank best first.
 
 Candidates:
 {json.dumps(compact_candidates, ensure_ascii=False)}
@@ -322,45 +323,16 @@ Candidates:
     completion = client.chat.completions.create(
         model=GROQ_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "youtube_video_ranking",
-                "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "ranked": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "video_id": {"type": "string"},
-                                    "viral_score": {"type": "integer"},
-                                    "reason": {"type": "string"},
-                                    "khmer_title": {"type": "string"},
-                                    "khmer_caption": {"type": "string"},
-                                },
-                                "required": [
-                                    "video_id",
-                                    "viral_score",
-                                    "reason",
-                                    "khmer_title",
-                                    "khmer_caption",
-                                ],
-                                "additionalProperties": False,
-                            },
-                        },
-                    },
-                    "required": ["ranked"],
-                    "additionalProperties": False,
-                },
-            },
-        },
+        response_format={"type": "json_object"},
         temperature=0.2,
-        max_tokens=3000,
+        max_tokens=4000,
     )
-    content = completion.choices[0].message.content or ""
+    choice = completion.choices[0]
+    if getattr(choice, "finish_reason", None) == "length":
+        raise RuntimeError("Groq ranking response was truncated; no ranking was saved.")
+    content = choice.message.content or ""
+    if not content.strip():
+        raise RuntimeError("Groq returned an empty ranking response.")
     try:
         result = json.loads(content)
     except json.JSONDecodeError:

@@ -39,4 +39,5 @@
 - Fixed Worker polling so it only retries the processing pipeline when a
   database-approved source is available or a licensed download completed.
 - Added bounded retry scheduling after failed automation cycles.
-- Requested strict JSON-schema output for Groq video ranking.
+- Requested JSON-object output for Groq ranking and limited the response to the
+  configured top-ranked candidate count.
