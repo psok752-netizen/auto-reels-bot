@@ -4,3 +4,12 @@ __pycache__/
 temp_videos/
 processed_videos.json
 cookies*.txt
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+data/
+temp_videos/
+output/*.tmp

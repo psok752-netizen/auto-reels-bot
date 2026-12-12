@@ -1,0 +1,57 @@
+# Project Audit
+
+## Baseline
+
+The original project was a Python CLI/GitHub Actions bot with YouTube discovery,
+authorized local MP4 selection, yt-dlp download support, Hugging Face translation,
+Groq copy generation, Facebook Reels publishing, and JSON-based analytics history.
+
+## Features that were working in the baseline
+
+- YouTube Shorts metadata discovery and duration filtering.
+- Groq ranking/copy generation.
+- Hugging Face Gradio translation integration.
+- yt-dlp downloads with browser/cookies support.
+- Local MP4 selection and duration checks.
+- Facebook Reels two-step upload flow.
+- CLI modes for discovery, publish, analytics, watch, and auto.
+- Unit tests for discovery, downloader, pipeline metadata, and CLI behavior.
+
+## Findings
+
+### Fixed in this upgrade
+
+- Added PostgreSQL/SQLite SQLAlchemy persistence and database migration initialization.
+- Added explicit job statuses, job events, duplicate job prevention, and worker heartbeat.
+- Added a license verification gate before translation or publishing.
+- Added FFprobe/FFmpeg video validation and vertical 9:16 processing support.
+- Added separate translation and Facebook publishing modules.
+- Added authenticated Flask dashboard and `/health`/`/ready` endpoints.
+- Added Docker, Render web/worker/PostgreSQL definitions, and environment examples.
+- Added publishing persistence for Facebook IDs and URLs.
+
+### Remaining baseline limitations
+
+- License evidence may require manual owner approval; public YouTube metadata does not grant reuse rights.
+- Hugging Face translation quality depends on the external Space.
+- No automatic subtitle file/SRT fallback is implemented unless the provider supplies it.
+- Facebook metrics available through Graph API depend on account/page permissions.
+- The database queue is intentionally lightweight; high-volume jobs should use a dedicated queue such as Redis/RQ.
+- External storage or object storage is still needed for durable processed video files.
+- GitHub Actions remains a legacy trigger and is not a replacement for the Render worker.
+
+## Security review
+
+- Secrets are read from environment variables.
+- Dashboard password authentication uses a server-side session.
+- CSRF protection and rate limiting are enabled for the dashboard.
+- `/health` and `/ready` expose operational status only.
+- License and external URLs must use approved metadata and HTTP(S) values.
+- Local video cleanup prevents temporary files from accumulating.
+- Set a strong `DASHBOARD_PASSWORD` and `DASHBOARD_SECRET_KEY`.
+
+## Deployment risks
+
+- Free Render plans can sleep and do not guarantee an always-on worker.
+- Render's filesystem is ephemeral; PostgreSQL is used for essential state.
+- Large processed videos require durable object storage in a future release.

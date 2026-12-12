@@ -20,6 +20,12 @@ from youtube_discovery import (
 )
 from video_scraper import fetch_authorized_video, load_config, save_config
 from analytics_loop import run_daily_analytics
+from license_manager import LicenseError, persist_license, verify_license
+from translation import TranslationUnavailable, generate_khmer_caption as generate_khmer_caption_service
+from translation import translate_video
+from facebook_publisher import FacebookPublishError, publish_reel
+from database import PublishedVideo, init_database, get_session
+from pipeline_jobs import create_or_get_job, transition_job
 
 GRAPH_API_VERSION = "v21.0"
 AUTO_INTERVAL_SECONDS = 24 * 60 * 60
@@ -27,10 +33,8 @@ AUTO_INTERVAL_SECONDS = 24 * 60 * 60
 def translate_via_hf_space(local_video_path):
     hf_token = os.getenv("HF_TOKEN")
     space_id = os.getenv("TRANSLATE_SPACE_ID", "phalkh/Translate-Pro")
-    
     print(f"Connecting to {space_id} via /one_click_full_process...")
     client = Client(space_id, token=hf_token)
-    
     result = client.predict(
         video_path=handle_file(local_video_path),
         voice_choice="សម្លេងប្រុស (Piseth)",
@@ -38,15 +42,10 @@ def translate_via_hf_space(local_video_path):
         emotion="អូតូ (ចាប់អារម្មណ៍ពីអត្ថបទ)",
         orig_vol=10,
         burn_subtitles=True,
-        api_name="/one_click_full_process"
+        api_name="/one_click_full_process",
     )
-    
     if not isinstance(result, (list, tuple)) or len(result) < 2:
-        raise RuntimeError(
-            "Translation Space returned an unexpected response; "
-            "expected the translated video as its second output."
-        )
-
+        raise RuntimeError("Translation Space returned an unexpected response")
     video_output = result[1]
     if isinstance(video_output, dict):
         return (
@@ -57,56 +56,10 @@ def translate_via_hf_space(local_video_path):
     return video_output
 
 def generate_khmer_caption(original_title):
-    client = Groq(api_key=os.getenv("GROQ_API_KEY"))
-    prompt = f"""
-    You create engaging Khmer Facebook Reels captions for Chinese AI-generated
-    stories, short dramas, animations, and mysteries.
-    Write a high-retention caption in natural Khmer based on this story title:
-    "{original_title}".
-    Rules:
-    - Write only 2-3 short, punchy lines in natural Khmer.
-    - Open with a mysterious or dramatic hook that makes viewers want to watch
-      until the end; do not invent plot details beyond the title.
-    - Include these relevant hashtags: #រឿងនិទានAI #រឿងអាថ៌កំបាំង #ReelsKH #AIStory.
-    - Output ONLY the caption text.
-    """
-    chat = client.chat.completions.create(
-        model="openai/gpt-oss-120b",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.75,
-        max_tokens=250
-    )
-    return chat.choices[0].message.content.strip()
+    return generate_khmer_caption_service(original_title)
 
 def publish_to_facebook_reels(video_path, caption):
-    page_id = os.getenv("PAGE_ID")
-    page_token = os.getenv("PAGE_ACCESS_TOKEN")
-    if not page_id or not page_token:
-        raise ValueError("Missing PAGE_ID or PAGE_ACCESS_TOKEN")
-
-    init_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{page_id}/video_reels"
-    init_res = requests.post(init_url, data={"upload_phase": "start", "access_token": page_token}, timeout=30).json()
-    video_id, upload_url = init_res.get("video_id"), init_res.get("upload_url")
-    if not video_id or not upload_url:
-        raise RuntimeError(f"Meta Init Failed: {init_res}")
-
-    file_size = os.path.getsize(video_path)
-    with open(video_path, "rb") as f:
-        headers = {"Authorization": f"OAuth {page_token}", "offset": "0", "file_size": str(file_size)}
-        up_res = requests.post(upload_url, headers=headers, data=f, timeout=120).json()
-        if not up_res.get("success"):
-            raise RuntimeError(f"Meta Binary Upload Failed: {up_res}")
-
-    pub_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{page_id}/video_reels"
-    pub_res = requests.post(pub_url, data={
-        "access_token": page_token,
-        "video_id": video_id,
-        "upload_phase": "finish",
-        "video_state": "PUBLISHED",
-        "description": caption
-    }, timeout=30).json()
-    if not pub_res.get("success"):
-        raise RuntimeError(f"Meta Publish Failed: {pub_res}")
+    video_id, facebook_url = publish_reel(video_path, caption)
     return video_id
 
 
@@ -134,7 +87,9 @@ def _find_youtube_candidate(video_id):
 
 def execute_pipeline():
     raw_path, dubbed_path = None, None
+    active_job_id = None
     try:
+        init_database()
         missing = [
             name for name in (
                 "GROQ_API_KEY",
@@ -161,6 +116,30 @@ def execute_pipeline():
         if not os.path.isfile(raw_path) or os.path.getsize(raw_path) == 0:
             raise RuntimeError(f"Downloaded video is missing or empty: {raw_path}")
         print(f"Downloaded: {source_title} ({video_data['video_id']})")
+        active_job_id = str(video_data["video_id"])
+        create_or_get_job(
+            active_job_id,
+            title=source_title,
+            original_url=video_data.get("video_url") or video_data.get("link"),
+            source_name="authorized local source",
+        )
+        transition_job(active_job_id, "QUEUED", "Job accepted by pipeline")
+
+        license_source = dict(video_data)
+        if candidate and isinstance(candidate.get("license"), dict):
+            license_source["license"] = candidate["license"]
+        verified_license = verify_license(license_source)
+        persist_license(str(video_data["video_id"]), verified_license)
+        transition_job(
+            active_job_id,
+            "LICENSE_APPROVED",
+            "Commercial reuse license verified",
+            license_status="LICENSE_APPROVED",
+        )
+        print(
+            f"License approved: {verified_license['license_type']} "
+            f"from {verified_license['source_name']}"
+        )
 
         dubbed_path = translate_via_hf_space(raw_path)
         if not isinstance(dubbed_path, (str, os.PathLike)) or not os.path.isfile(dubbed_path):
@@ -168,6 +147,7 @@ def execute_pipeline():
         if os.path.getsize(dubbed_path) == 0:
             raise RuntimeError(f"Translated video is empty: {dubbed_path}")
         print(f"Translation completed: {dubbed_path}")
+        transition_job(active_job_id, "READY_FOR_REVIEW", "Quality processing completed")
 
         suggested_caption = (
             candidate.get("suggested_khmer_caption")
@@ -180,7 +160,19 @@ def execute_pipeline():
             else generate_khmer_caption(source_title)
         )
         fb_vid_id = publish_to_facebook_reels(dubbed_path, caption)
+        transition_job(active_job_id, "PUBLISHING", "Facebook publish confirmed")
         print(f"SUCCESS! Published Reel ID: {fb_vid_id}")
+
+        with get_session() as session:
+            existing = session.query(PublishedVideo).filter_by(
+                video_id=str(video_data["video_id"])
+            ).one_or_none()
+            if existing is None:
+                session.add(PublishedVideo(
+                    video_id=str(video_data["video_id"]),
+                    facebook_video_id=str(fb_vid_id),
+                ))
+                session.commit()
 
         config = load_config()
         downloaded_ids = config.setdefault("downloaded_ids", [])
@@ -195,6 +187,14 @@ def execute_pipeline():
             "views_24h": 0
         })
         save_config(config)
+        transition_job(active_job_id, "PUBLISHED", f"Facebook Reel ID: {fb_vid_id}")
+    except Exception as exc:
+        if active_job_id:
+            try:
+                transition_job(active_job_id, "FAILED", str(exc))
+            except Exception:
+                pass
+        raise
     finally:
         for p in [raw_path, dubbed_path]:
             if p and os.path.exists(p):

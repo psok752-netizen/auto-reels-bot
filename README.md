@@ -1,0 +1,42 @@
+# Auto Reels Bot
+
+Licensed-content AI Reels platform for discovery, processing, Khmer translation,
+approval, Facebook publishing, analytics, and monitoring.
+
+## Safety rule
+
+This project only publishes content with documented reuse rights and an approved
+commercial license. YouTube public availability or a `#Shorts` tag does not
+grant a publication license.
+
+## Local setup
+
+```bash
+python -m venv .venv
+.\\.venv\\Scripts\\activate
+pip install -r requirements.txt
+copy .env.example .env
+python migrate.py
+python app.py discover
+gunicorn --bind 127.0.0.1:10000 webapp:app
+```
+
+For the worker:
+
+```bash
+python worker.py
+```
+
+## Commands
+
+- `python app.py discover`
+- `python app.py publish`
+- `python app.py analytics`
+- `python app.py watch`
+- `python app.py auto`
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```

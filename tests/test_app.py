@@ -125,6 +125,17 @@ class ExecutePipelineDiscoveryMetadataTests(unittest.TestCase):
             "video_id": "youtube-video-1",
             "title": "Chinese AI mystery animation",
             "suggested_khmer_caption": "រឿងអាថ៌កំបាំង #AIStory",
+            "license": {
+                "source_name": "Test Licensed Source",
+                "creator": "Test Creator",
+                "license_type": "Explicit commercial permission",
+                "license_url": "https://example.test/license",
+                "attribution_requirements": "Credit Test Creator",
+                "commercial_use": True,
+                "modification_allowed": True,
+                "proof_url": "https://example.test/proof",
+                "approved": True,
+            },
         }
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

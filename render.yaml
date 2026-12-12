@@ -1,0 +1,64 @@
+databases:
+  - name: auto-reels-postgres
+    plan: starter
+    databaseName: auto_reels
+    user: auto_reels
+
+services:
+  - type: web
+    name: auto-reels-dashboard
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: auto-reels-postgres
+          property: connectionString
+      - key: DASHBOARD_SECRET_KEY
+        generateValue: true
+      - key: DASHBOARD_USERNAME
+        value: admin
+      - key: DASHBOARD_PASSWORD
+        sync: false
+      - key: FORCE_HTTPS
+        value: "true"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: TRANSLATE_SPACE_ID
+        value: phalkh/Translate-Pro
+      - key: PAGE_ID
+        sync: false
+      - key: PAGE_ACCESS_TOKEN
+        sync: false
+
+  - type: worker
+    name: auto-reels-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    startCommand: python worker.py
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: auto-reels-postgres
+          property: connectionString
+      - key: WORKER_INTERVAL_SECONDS
+        value: "86400"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: TRANSLATE_SPACE_ID
+        value: phalkh/Translate-Pro
+      - key: PAGE_ID
+        sync: false
+      - key: PAGE_ACCESS_TOKEN
+        sync: false
