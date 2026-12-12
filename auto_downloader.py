@@ -90,6 +90,10 @@ def download_video(url):
     else:
         options["cookiesfrombrowser"] = ("chrome",)
 
+    proxy_url = os.environ.get("YTDLP_PROXY", "").strip()
+    if proxy_url:
+        options["proxy"] = proxy_url
+
     with yt_dlp.YoutubeDL(options) as downloader:
         result = downloader.download([url])
     if result:
