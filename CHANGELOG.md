@@ -22,3 +22,14 @@
 - Added worker graceful shutdown heartbeat status.
 - Removed web-only Docker health-check behavior from worker-safe image design.
 - Expanded license and deployment documentation.
+
+## 2.2.0
+
+- Added dashboard submission, approval, rejection, resubmission, and revocation
+  for persisted licenses, with review history.
+- Required a database-backed approved license before external video downloads.
+- Separated review-ready processing from Facebook publishing.
+- Added an atomic worker claim for approved jobs and database persistence of
+  successful Facebook post IDs and URLs.
+- Prevented automatic retries after uncertain Facebook publish outcomes.
+- Added end-to-end regression tests for license review through worker publishing.

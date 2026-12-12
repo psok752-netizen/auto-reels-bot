@@ -6,6 +6,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Float,
+    ForeignKey,
     Integer,
     String,
     Text,
@@ -30,6 +31,7 @@ class VideoJob(Base):
     title: Mapped[str | None] = mapped_column(String(500), nullable=True)
     raw_path: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     final_path: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    caption: Mapped[str | None] = mapped_column(Text, nullable=True)
     license_status: Mapped[str] = mapped_column(String(32), default="LICENSE_PENDING")
     qc_status: Mapped[str] = mapped_column(String(32), default="PENDING")
     approval_status: Mapped[str] = mapped_column(String(32), default="PENDING")
@@ -78,6 +80,19 @@ class LicenseRecord(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     approver: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class LicenseEvent(Base):
+    __tablename__ = "license_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    license_id: Mapped[int] = mapped_column(ForeignKey("license_records.id"), index=True)
+    status: Mapped[str] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(255))
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class PublishedVideo(Base):
@@ -141,6 +156,7 @@ def _ensure_legacy_columns() -> None:
             "next_retry_at": "TIMESTAMP",
             "retry_count": "INTEGER",
             "idempotency_key": "VARCHAR(255)",
+            "caption": "TEXT",
         }.items():
             if name not in job_columns:
                 connection.exec_driver_sql(f'ALTER TABLE video_jobs ADD COLUMN {name} {definition}')
@@ -153,9 +169,16 @@ def _ensure_legacy_columns() -> None:
             "revoked": "BOOLEAN",
             "approved_at": "TIMESTAMP",
             "approver": "VARCHAR(255)",
+            "review_notes": "TEXT",
+            "created_at": "TIMESTAMP",
+            "updated_at": "TIMESTAMP",
         }.items():
             if name not in license_columns:
                 connection.exec_driver_sql(f'ALTER TABLE license_records ADD COLUMN {name} {definition}')
+                if name in {"created_at", "updated_at"}:
+                    connection.exec_driver_sql(
+                        f"UPDATE license_records SET {name} = CURRENT_TIMESTAMP WHERE {name} IS NULL"
+                    )
 
 
 def get_session() -> Session:

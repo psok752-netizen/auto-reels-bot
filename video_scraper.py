@@ -37,6 +37,17 @@ def save_config(data):
 
 
 def _file_id(file_path):
+    from database import VideoJob, get_session, init_database
+
+    resolved_path = str(Path(file_path).resolve())
+    init_database()
+    with get_session() as session:
+        job = session.query(VideoJob).filter_by(raw_path=resolved_path).order_by(
+            VideoJob.id.desc(),
+        ).first()
+        if job is not None:
+            return job.external_id
+
     digest = hashlib.sha256()
     with open(file_path, "rb") as media_file:
         for chunk in iter(lambda: media_file.read(1024 * 1024), b""):
@@ -90,6 +101,23 @@ def fetch_authorized_video(min_dur=15, max_dur=65):
         video_id = _file_id(source_path)
         if video_id in downloaded_ids:
             continue
+        from database import VideoJob, get_session
+
+        with get_session() as session:
+            job = session.query(VideoJob).filter_by(external_id=video_id).one_or_none()
+            job_status = job.status if job is not None else None
+        if job_status not in {None, "DISCOVERED", "LICENSE_PENDING", "LICENSE_APPROVED"}:
+            continue
+        if job_status == "LICENSE_PENDING":
+            from license_manager import LicenseError, verify_license
+
+            try:
+                verify_license(
+                    {"video_id": video_id},
+                    require_database_record=True,
+                )
+            except LicenseError:
+                continue
 
         try:
             duration = _get_video_duration(str(source_path), ffprobe_path)

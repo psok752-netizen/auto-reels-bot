@@ -66,6 +66,17 @@ Groq copy generation, Facebook Reels publishing, and JSON-based analytics histor
   fields are implemented in the database/job modules.
 - The Docker image contains FFmpeg/FFprobe and the web container no longer uses a
   web-only process health check. Render workers use a separate process command.
+- The dashboard supports license submission, approval, rejection, resubmission,
+  and revocation; license decisions are written to `license_events`.
+- External downloads and the publish worker now require approved database
+  license records; metadata embedded in discovery reports is not sufficient.
+- Review-ready jobs no longer publish in the pipeline call. The worker atomically
+  claims manually approved jobs and persists Facebook post IDs/URLs on success.
+- Downloaded YouTube source IDs are linked to persistent jobs so their license
+  record remains associated as media enters the local processing pipeline. The
+  worker polls pending approved sources and publishing jobs between discovery runs.
+- Uncertain Facebook publish outcomes stay in `PUBLISHING` and are not retried
+  automatically; they require manual reconciliation.
 
 ## Deployment risks
 

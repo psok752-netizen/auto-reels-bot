@@ -51,7 +51,15 @@ Configure email/SMS alerts. Do not create a fake `/health` pulse.
    Hugging Face credentials.
 4. Run `python migrate.py`.
 5. Add and manually approve license records for every source.
-6. Leave `AUTO_PUBLISH_REELS=false` until human review is active.
-7. Approve a test job in the dashboard; only then enable automatic publishing
-   if desired.
-8. Configure UptimeRobot for the public HTTPS `/health` endpoint.
+6. Submit licenses from the dashboard; inspect source, terms, permission proof,
+   rights holder, and commercial/modification rights before approval.
+7. Leave `AUTO_PUBLISH_REELS=false` until human review is active.
+8. Approve a test job in the dashboard; approved jobs are picked up by the
+   worker on its short polling loop. The worker also rechecks pending license
+   reviews and downloads during that loop. Set `AUTO_PUBLISH_REELS=true` only
+   when you intend that approved jobs be sent to Facebook automatically.
+9. Configure UptimeRobot for the public HTTPS `/health` endpoint.
+
+If a Facebook request times out or returns an uncertain result, the job remains
+`PUBLISHING`. Confirm whether the post exists in Facebook before any manual
+reconciliation; do not blindly retry because that could create a duplicate.

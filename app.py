@@ -1,13 +1,10 @@
 import os
 import sys
-import time
 import threading
 import traceback
-import shutil
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-import requests
 from gradio_client import Client, handle_file
 from groq import Groq
 
@@ -18,15 +15,15 @@ from youtube_discovery import (
     rank_candidates_with_ai,
     save_processed_video_ids,
 )
-from video_scraper import fetch_authorized_video, load_config, save_config
+from video_scraper import fetch_authorized_video, load_config
 from analytics_loop import run_daily_analytics
-from license_manager import LicenseError, persist_license, verify_license
+from license_manager import LicenseError, verify_license
 from translation import TranslationUnavailable, generate_khmer_caption as generate_khmer_caption_service
 from translation import translate_video
-from facebook_publisher import FacebookPublishError, publish_reel
+from facebook_publisher import publish_reel
 from video_processor import process_vertical_video
-from database import PublishedVideo, init_database, get_session
-from pipeline_jobs import create_or_get_job, transition_job
+from database import JobEvent, PublishedVideo, VideoJob, init_database, get_session
+from pipeline_jobs import claim_approved_job, create_or_get_job, transition_job
 
 GRAPH_API_VERSION = "v21.0"
 AUTO_INTERVAL_SECONDS = 24 * 60 * 60
@@ -87,25 +84,22 @@ def _find_youtube_candidate(video_id):
 
 
 def execute_pipeline():
-    raw_path, dubbed_path = None, None
+    raw_path = None
     active_job_id = None
     try:
         init_database()
         missing = [
-            name for name in (
-                "GROQ_API_KEY",
-                "PAGE_ID",
-                "PAGE_ACCESS_TOKEN",
-            )
+            name for name in ("GROQ_API_KEY",)
             if not os.getenv(name)
         ]
         if missing:
             raise RuntimeError(f"Missing required GitHub secrets: {', '.join(missing)}")
 
         print("Starting automated Reels pipeline...")
-        video_data, used_kw = fetch_authorized_video()
+        video_data, _used_kw = fetch_authorized_video()
         if not video_data:
-            raise RuntimeError(f"No eligible source video: {used_kw}")
+            print("No eligible source video is currently available.")
+            return
 
         candidate = _find_youtube_candidate(video_data["title"])
         source_title = (
@@ -124,22 +118,41 @@ def execute_pipeline():
             original_url=video_data.get("video_url") or video_data.get("link"),
             source_name="authorized local source",
         )
-        if not created and existing_job.status == "PUBLISHED":
-            print(f"Job already published: {active_job_id}")
+        if not created and existing_job.status not in {
+            "DISCOVERED",
+            "LICENSE_PENDING",
+            "LICENSE_APPROVED",
+        }:
+            print(f"Job already in state {existing_job.status}; leaving it unchanged.")
             return
-        transition_job(active_job_id, "QUEUED", "Job accepted by pipeline")
 
         license_source = dict(video_data)
         if candidate and isinstance(candidate.get("license"), dict):
             license_source["license"] = candidate["license"]
-        verified_license = verify_license(license_source)
-        persist_license(str(video_data["video_id"]), verified_license)
+        try:
+            verified_license = verify_license(
+                {"video_id": active_job_id, **license_source},
+                require_database_record=True,
+            )
+        except LicenseError as exc:
+            transition_job(
+                active_job_id,
+                "LICENSE_PENDING",
+                str(exc),
+                license_status="LICENSE_PENDING",
+            )
+            print(f"License review required for {active_job_id}: {exc}")
+            return
         transition_job(
             active_job_id,
             "LICENSE_APPROVED",
-            "Commercial reuse license verified",
+            "Database license verified; commercial reuse and modification allowed",
             license_status="LICENSE_APPROVED",
         )
+        transition_job(active_job_id, "DOWNLOADING", "Authorized local source selected")
+        transition_job(active_job_id, "DOWNLOADED", "Source media is available for processing")
+        transition_job(active_job_id, "PROCESSING", "Translation and video processing started")
+        transition_job(active_job_id, "TRANSLATING", "Khmer translation started")
         print(
             f"License approved: {verified_license['license_type']} "
             f"from {verified_license['source_name']}"
@@ -159,8 +172,6 @@ def execute_pipeline():
             width=int(os.getenv("OUTPUT_WIDTH", "1080")),
             height=int(os.getenv("OUTPUT_HEIGHT", "1920")),
         )
-        transition_job(active_job_id, "READY_FOR_REVIEW", "FFmpeg processing and FFprobe validation completed", final_path=processed_path)
-
         suggested_caption = (
             candidate.get("suggested_khmer_caption")
             if candidate
@@ -171,65 +182,91 @@ def execute_pipeline():
             if isinstance(suggested_caption, str) and suggested_caption.strip()
             else generate_khmer_caption(source_title)
         )
-        with get_session() as session:
-            job = session.query(__import__("database").VideoJob).filter_by(external_id=active_job_id).one()
-            if job.approval_status != "APPROVED":
-                print("Human approval required. Job remains READY_FOR_REVIEW.")
-                return
-            approved_by = job.approved_by
-        if os.getenv("AUTO_PUBLISH_REELS", "false").strip().lower() not in {"1", "true", "yes", "on"}:
-            print("Automatic publishing is disabled. Job remains READY_FOR_REVIEW.")
-            return
-        verify_license({
-            "video_id": str(video_data["video_id"]),
-            "license": verified_license,
-        })
-        transition_job(active_job_id, "APPROVED", f"Human approval confirmed by {approved_by}", approval_status="APPROVED")
-        transition_job(active_job_id, "PUBLISHING", "Publishing to Facebook")
-        with get_session() as session:
-            existing_publish = session.query(PublishedVideo).filter_by(video_id=str(video_data["video_id"])).one_or_none()
-            if existing_publish is not None and existing_publish.facebook_video_id:
-                print(f"Duplicate publish prevented: Facebook ID {existing_publish.facebook_video_id}")
-                transition_job(active_job_id, "PUBLISHED", f"Already published as {existing_publish.facebook_video_id}")
-                return
-        fb_vid_id = publish_to_facebook_reels(processed_path, caption)
-        print(f"SUCCESS! Published Reel ID: {fb_vid_id}")
+        transition_job(
+            active_job_id,
+            "READY_FOR_REVIEW",
+            "FFmpeg processing and FFprobe validation completed",
+            final_path=processed_path,
+            caption=caption,
+        )
 
-        with get_session() as session:
-            existing = session.query(PublishedVideo).filter_by(
-                video_id=str(video_data["video_id"])
-            ).one_or_none()
-            if existing is None:
-                session.add(PublishedVideo(
-                    video_id=str(video_data["video_id"]),
-                    facebook_video_id=str(fb_vid_id),
-                ))
-                session.commit()
-
-        config = load_config()
-        downloaded_ids = config.setdefault("downloaded_ids", [])
-        if video_data["video_id"] not in downloaded_ids:
-            downloaded_ids.append(video_data["video_id"])
-        config["published_videos"].append({
-            "fb_video_id": fb_vid_id,
-            "source_id": video_data["video_id"],
-            "keyword": used_kw,
-            "timestamp": time.time(),
-            "checked": False,
-            "views_24h": 0
-        })
-        save_config(config)
-        transition_job(active_job_id, "PUBLISHED", f"Facebook Reel ID: {fb_vid_id}")
     except Exception as exc:
         if active_job_id:
-            try:
-                transition_job(active_job_id, "FAILED", str(exc))
-            except Exception:
-                pass
+            transition_job(active_job_id, "FAILED", str(exc))
         raise
-    finally:
-        # Retain source and processed media; managed storage/retention owns cleanup.
-        pass
+
+
+def publish_approved_jobs(worker_id="worker") -> int:
+    if os.getenv("AUTO_PUBLISH_REELS", "false").strip().lower() not in {
+        "1", "true", "yes", "on",
+    }:
+        return 0
+
+    published_count = 0
+    while True:
+        job = claim_approved_job(worker_id)
+        if job is None:
+            return published_count
+
+        try:
+            verify_license(
+                {"video_id": job.external_id},
+                require_database_record=True,
+            )
+            if not job.final_path or not os.path.isfile(job.final_path):
+                raise RuntimeError("Approved job's processed media file is unavailable.")
+            if not job.caption or not job.caption.strip():
+                raise RuntimeError("Approved job has no publishing caption.")
+        except Exception as exc:
+            transition_job(job.external_id, "FAILED", f"Pre-publish validation failed: {exc}")
+            continue
+
+        try:
+            facebook_video_id, facebook_url = publish_reel(job.final_path, job.caption)
+        except Exception as exc:
+            # Never automatically retry a publish request with an uncertain outcome.
+            with get_session() as session:
+                current = session.query(VideoJob).filter_by(external_id=job.external_id).one()
+                current.error = (
+                    "Facebook publish outcome requires manual reconciliation before retry: "
+                    f"{exc}"
+                )
+                current.lease_owner = None
+                current.lease_until = None
+                session.add(JobEvent(
+                    job_id=current.id,
+                    status="PUBLISHING",
+                    message=current.error,
+                ))
+                session.commit()
+            print(f"Publishing outcome needs reconciliation for {job.external_id}: {exc}")
+            continue
+
+        with get_session() as session:
+            current = session.query(VideoJob).filter_by(external_id=job.external_id).one()
+            existing = session.query(PublishedVideo).filter_by(video_id=job.external_id).one_or_none()
+            if existing is None:
+                session.add(PublishedVideo(
+                    video_id=job.external_id,
+                    facebook_video_id=facebook_video_id,
+                    facebook_url=facebook_url,
+                ))
+            else:
+                existing.facebook_video_id = facebook_video_id
+                existing.facebook_url = facebook_url
+            current.status = "PUBLISHED"
+            current.error = None
+            current.lease_owner = None
+            current.lease_until = None
+            current.updated_at = datetime.now(timezone.utc)
+            session.add(JobEvent(
+                job_id=current.id,
+                status="PUBLISHED",
+                message=f"Facebook Reel ID: {facebook_video_id}",
+            ))
+            session.commit()
+        published_count += 1
+        print(f"Published approved job {job.external_id}: {facebook_video_id}")
 
 
 def execute_discovery():

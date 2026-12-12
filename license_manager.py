@@ -11,7 +11,11 @@ class LicenseError(RuntimeError):
     pass
 
 
-def verify_license(video: Mapping[str, Any]) -> dict[str, Any]:
+def verify_license(
+    video: Mapping[str, Any],
+    *,
+    require_database_record: bool = False,
+) -> dict[str, Any]:
     video_id = str(video.get("video_id") or video.get("id") or "").strip()
     if video_id:
         with get_session() as session:
@@ -39,6 +43,8 @@ def verify_license(video: Mapping[str, Any]) -> dict[str, Any]:
     else:
         license_data = None
 
+    if license_data is None and require_database_record:
+        raise LicenseError("No database license record exists for this video.")
     if license_data is None:
         license_data = video.get("license")
     if not isinstance(license_data, Mapping):
@@ -55,6 +61,19 @@ def verify_license(video: Mapping[str, Any]) -> dict[str, Any]:
         raise LicenseError(
             "No verified license record. Add license metadata or obtain manual approval."
         )
+
+    if require_database_record:
+        required_database_fields = ("owner_rights_holder", "source_url")
+        missing_database_fields = [
+            field for field in required_database_fields
+            if not str(license_data.get(field) or "").strip()
+        ]
+        if missing_database_fields:
+            raise LicenseError(
+                f"Database license record missing: {', '.join(missing_database_fields)}"
+            )
+        if license_data.get("approval_status") != "APPROVED":
+            raise LicenseError("Database license approval is pending.")
 
     required = (
         "source_name",
@@ -89,10 +108,12 @@ def verify_license(video: Mapping[str, Any]) -> dict[str, Any]:
 
     license_url = str(license_data["license_url"]).strip()
     proof_url = str(license_data["proof_url"]).strip()
-    if not license_url.lower().startswith(("http://", "https://")):
-        raise LicenseError("License URL must be a valid HTTP(S) URL.")
-    if not proof_url.lower().startswith(("http://", "https://")):
-        raise LicenseError("Proof URL must be a valid HTTP(S) URL.")
+    urls = {"License URL": license_url, "Proof URL": proof_url}
+    if require_database_record:
+        urls["Source URL"] = str(license_data["source_url"]).strip()
+    for label, url in urls.items():
+        if not url.lower().startswith(("http://", "https://")):
+            raise LicenseError(f"{label} must be a valid HTTP(S) URL.")
 
     return {
         **dict(license_data),

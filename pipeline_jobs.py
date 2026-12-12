@@ -8,7 +8,7 @@ import uuid
 
 from sqlalchemy.exc import IntegrityError
 
-from database import JobEvent, VideoJob, get_session
+from database import JobEvent, PublishedVideo, VideoJob, get_session
 
 VALID_STATUSES = {
     "DISCOVERED",
@@ -49,6 +49,38 @@ ALLOWED_TRANSITIONS = {
 }
 
 logger = logging.getLogger("auto_reels.jobs")
+
+
+def claim_approved_job(worker_id: str | None = None, lease_seconds: int = 900) -> VideoJob | None:
+    worker_id = worker_id or str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    with get_session() as session:
+        job = session.query(VideoJob).filter(
+            VideoJob.status == "APPROVED",
+            VideoJob.approval_status == "APPROVED",
+            ((VideoJob.lease_until.is_(None)) | (VideoJob.lease_until <= now)),
+        ).order_by(VideoJob.approved_at.asc()).with_for_update(skip_locked=True).first()
+        if job is None:
+            return None
+        existing = session.query(PublishedVideo).filter_by(video_id=job.external_id).one_or_none()
+        if existing and existing.facebook_video_id:
+            job.status = "PUBLISHED"
+            job.error = None
+            session.add(JobEvent(job_id=job.id, status="PUBLISHED", message="Existing Facebook post detected; duplicate prevented"))
+            session.commit()
+            return None
+        job.status = "PUBLISHING"
+        job.lease_owner = worker_id
+        job.lease_until = now + timedelta(seconds=lease_seconds)
+        job.idempotency_key = job.idempotency_key or str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"facebook-reel:{job.external_id}")
+        )
+        job.updated_at = now
+        session.add(JobEvent(job_id=job.id, status="PUBLISHING", message=f"Claimed for publishing by {worker_id}"))
+        session.commit()
+        session.refresh(job)
+        session.expunge(job)
+        return job
 
 
 def claim_next_job(worker_id: str | None = None, lease_seconds: int = 900) -> VideoJob | None:
@@ -133,7 +165,7 @@ def recover_stale_jobs() -> int:
     recovered = 0
     with get_session() as session:
         stale = session.query(VideoJob).filter(
-            VideoJob.status.in_(("DOWNLOADING", "PROCESSING", "TRANSLATING", "PUBLISHING")),
+            VideoJob.status.in_(("DOWNLOADING", "PROCESSING", "TRANSLATING")),
             VideoJob.lease_until.is_not(None),
             VideoJob.lease_until <= now,
         ).all()

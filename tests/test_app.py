@@ -2,7 +2,6 @@ import os
 import json
 import tempfile
 import unittest
-from unittest.mock import MagicMock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -151,15 +150,10 @@ class ExecutePipelineDiscoveryMetadataTests(unittest.TestCase):
                 json.dumps({"candidates": [candidate]}, ensure_ascii=False),
                 encoding="utf-8",
             )
-            config = {"downloaded_ids": [], "published_videos": []}
-
             with (
                 patch("app.__file__", str(root / "app.py")),
                 patch.dict(os.environ, {
                     "GROQ_API_KEY": "test-groq-key",
-                    "PAGE_ID": "test-page",
-                    "PAGE_ACCESS_TOKEN": "test-page-token",
-                    "AUTO_PUBLISH_REELS": "true",
                 }, clear=True),
                 patch("app.fetch_authorized_video", return_value=({
                     "file_path": str(raw_path),
@@ -168,32 +162,67 @@ class ExecutePipelineDiscoveryMetadataTests(unittest.TestCase):
                 }, "authorized input")),
                 patch("app.translate_via_hf_space", return_value=str(dubbed_path)),
                 patch("app.process_vertical_video", return_value=str(dubbed_path)),
-                patch("app.get_session") as get_session,
+                patch("app.verify_license", return_value=candidate["license"]) as verify,
                 patch("app.generate_khmer_caption") as generate_caption,
                 patch("app.publish_to_facebook_reels", return_value="facebook-id") as publish,
-                patch("app.load_config", return_value=config),
-                patch("app.save_config"),
             ):
-                db = get_session.return_value.__enter__.return_value
-                job = MagicMock()
-                job.approval_status = "APPROVED"
-                job.approved_by = "test-reviewer"
-                def query(model):
-                    result = MagicMock()
-                    if model.__name__ == "VideoJob":
-                        result.filter_by.return_value.one.return_value = job
-                        result.filter_by.return_value.one_or_none.return_value = job
-                    else:
-                        result.filter_by.return_value.one_or_none.return_value = None
-                    return result
-                db.query.side_effect = query
                 execute_pipeline()
 
         generate_caption.assert_not_called()
-        publish.assert_called_once_with(
-            str(dubbed_path.with_name("dubbed_vertical.mp4")),
-            "រឿងអាថ៌កំបាំង #AIStory",
-        )
+        publish.assert_not_called()
+        verify.assert_called_once()
+        self.assertTrue(verify.call_args.kwargs["require_database_record"])
+        from database import VideoJob, get_session
+        with get_session() as session:
+            job = session.query(VideoJob).filter_by(external_id=pipeline_id).one()
+            self.assertEqual(job.status, "READY_FOR_REVIEW")
+            self.assertEqual(job.caption, "រឿងអាថ៌កំបាំង #AIStory")
+
+
+class PipelineLicenseGateTests(unittest.TestCase):
+    def test_pipeline_stops_at_license_pending_without_persisted_license(self):
+        import database
+        from database import VideoJob, get_session
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_engine = database.engine
+            original_sessions = database.SessionLocal
+            database.engine = database.create_engine(
+                f"sqlite:///{Path(temp_dir) / 'license-gate.db'}",
+                future=True,
+            )
+            database.SessionLocal = database.sessionmaker(
+                bind=database.engine,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+            source_path = Path(temp_dir) / "source.mp4"
+            source_path.write_bytes(b"local source video")
+            try:
+                with (
+                    patch("app.__file__", str(Path(temp_dir) / "app.py")),
+                    patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}, clear=True),
+                    patch("app.fetch_authorized_video", return_value=({
+                        "file_path": str(source_path),
+                        "title": "Needs license",
+                        "video_id": "license-required-video",
+                    }, "local")),
+                    patch("app.translate_via_hf_space") as translate,
+                    patch("app.process_vertical_video") as process,
+                ):
+                    execute_pipeline()
+
+                translate.assert_not_called()
+                process.assert_not_called()
+                with get_session() as session:
+                    job = session.query(VideoJob).filter_by(
+                        external_id="license-required-video",
+                    ).one()
+                    self.assertEqual(job.status, "LICENSE_PENDING")
+            finally:
+                database.engine.dispose()
+                database.engine = original_engine
+                database.SessionLocal = original_sessions
 
 
 class AppStartupTests(unittest.TestCase):

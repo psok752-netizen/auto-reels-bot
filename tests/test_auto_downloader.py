@@ -48,15 +48,17 @@ class ProcessPendingLinksTests(unittest.TestCase):
             patch.object(auto_downloader, "DOWNLOAD_TEMP_DIR", self.download_temp_dir),
             patch.object(auto_downloader, "URL_LIST_FILE", self.url_list),
             patch.object(auto_downloader, "HISTORY_FILE", self.history_file),
-            patch.object(
-                auto_downloader,
-                "is_download_license_approved",
-                return_value=True,
-            ),
         )
         for path_patch in self.path_patches:
             path_patch.start()
             self.addCleanup(path_patch.stop)
+        self.license_approval_patch = patch.object(
+            auto_downloader,
+            "is_download_license_approved",
+            return_value=True,
+        )
+        self.license_approval_patch.start()
+        self.addCleanup(self.license_approval_patch.stop)
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -96,13 +98,41 @@ class ProcessPendingLinksTests(unittest.TestCase):
             [self.completed_url, self.new_url],
         )
 
+    def test_license_lookup_uses_persisted_record_without_candidate_license_metadata(self):
+        self.license_approval_patch.stop()
+        report_path = self.output_dir / "youtube_candidates.json"
+        report_path.write_text(
+            '{"candidates":[{"video_id":"db-licensed-id","video_url":"https://www.youtube.com/shorts/456"}]}',
+            encoding="utf-8",
+        )
+        with patch("auto_downloader.verify_license", return_value={"approved": True}) as verify:
+            self.assertTrue(auto_downloader.is_download_license_approved(self.new_url))
+
+        verify.assert_called_once_with(
+            {"video_id": "db-licensed-id"},
+            require_database_record=True,
+        )
+
 
 class DownloaderRuntimeTests(unittest.TestCase):
+    @patch("auto_downloader.yt_dlp.YoutubeDL")
+    @patch("auto_downloader._approved_candidate", return_value=None)
+    def test_refuses_download_without_database_approved_license(self, license_check, youtube_dl):
+        with self.assertRaisesRegex(PermissionError, "persisted, approved commercial license"):
+            auto_downloader.download_video("https://www.youtube.com/shorts/unlicensed")
+
+        license_check.assert_called_once_with("https://www.youtube.com/shorts/unlicensed")
+        youtube_dl.assert_not_called()
+
     @patch("auto_downloader.yt_dlp.YoutubeDL")
     def test_uses_id_template_chrome_cookies_and_node_runtime(self, youtube_dl):
         youtube_dl.return_value.__enter__.return_value.download.return_value = 0
 
-        with patch.dict(os.environ, {auto_downloader.COOKIES_FILE_ENV: ""}):
+        with (
+            patch.dict(os.environ, {auto_downloader.COOKIES_FILE_ENV: ""}),
+            patch("auto_downloader._approved_candidate", return_value={"video_id": "testvideo123"}),
+            patch("auto_downloader._record_downloaded_job"),
+        ):
             auto_downloader.download_video("https://www.youtube.com/shorts/123")
 
         options = youtube_dl.call_args.args[0]
@@ -120,9 +150,10 @@ class DownloaderRuntimeTests(unittest.TestCase):
     def test_prefers_configured_cookies_file_over_browser_import(self, youtube_dl):
         youtube_dl.return_value.__enter__.return_value.download.return_value = 0
         with tempfile.NamedTemporaryFile() as cookies_file:
-            with patch.dict(
-                os.environ,
-                {auto_downloader.COOKIES_FILE_ENV: cookies_file.name},
+            with (
+                patch.dict(os.environ, {auto_downloader.COOKIES_FILE_ENV: cookies_file.name}),
+                patch("auto_downloader._approved_candidate", return_value={"video_id": "testvideo123"}),
+                patch("auto_downloader._record_downloaded_job"),
             ):
                 auto_downloader.download_video("https://www.youtube.com/shorts/123")
 
@@ -134,9 +165,10 @@ class DownloaderRuntimeTests(unittest.TestCase):
     def test_rejects_missing_configured_cookies_file(self, youtube_dl):
         with tempfile.TemporaryDirectory() as temp_dir:
             missing_path = str(Path(temp_dir) / "missing-cookies.txt")
-        with patch.dict(
-            os.environ,
-            {auto_downloader.COOKIES_FILE_ENV: missing_path},
+        with (
+            patch.dict(os.environ, {auto_downloader.COOKIES_FILE_ENV: missing_path}),
+            patch("auto_downloader._approved_candidate", return_value={"video_id": "testvideo123"}),
+            patch("auto_downloader._record_downloaded_job"),
         ):
             with self.assertRaisesRegex(
                 FileNotFoundError,
@@ -175,6 +207,45 @@ class DownloaderRuntimeTests(unittest.TestCase):
 
         process_links.assert_called_once()
         self.assertEqual(stop_event.waited, [5])
+
+
+class DownloadedJobLinkTests(unittest.TestCase):
+    def test_downloaded_source_keeps_its_license_video_id_in_processing_pipeline(self):
+        import database
+        from video_scraper import _file_id
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_engine = database.engine
+            original_sessions = database.SessionLocal
+            database.engine = database.create_engine(
+                f"sqlite:///{Path(temp_dir) / 'download-map.db'}",
+                future=True,
+            )
+            database.SessionLocal = database.sessionmaker(
+                bind=database.engine,
+                expire_on_commit=False,
+                autoflush=False,
+            )
+            media_path = Path(temp_dir) / "abcDEF_1234.mp4"
+            media_path.write_bytes(b"downloaded media")
+            try:
+                from database import init_database
+                init_database()
+                with patch.object(auto_downloader, "INPUT_DIR", Path(temp_dir)):
+                    auto_downloader._record_downloaded_job(
+                        {
+                            "video_id": "abcDEF_1234",
+                            "title": "Licensed source",
+                            "channel_title": "Rights holder",
+                        },
+                        "https://www.youtube.com/shorts/abcDEF_1234",
+                    )
+
+                self.assertEqual(_file_id(str(media_path)), "abcDEF_1234")
+            finally:
+                database.engine.dispose()
+                database.engine = original_engine
+                database.SessionLocal = original_sessions
 
 
 if __name__ == "__main__":

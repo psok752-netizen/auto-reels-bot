@@ -6,7 +6,8 @@ import uuid
 from datetime import datetime, timezone
 
 from database import WorkerHeartbeat, get_session, init_database
-from app import run_automation_cycle
+from app import execute_pipeline, publish_approved_jobs, run_automation_cycle
+from auto_downloader import process_pending_links
 from pipeline_jobs import recover_stale_jobs
 
 
@@ -36,14 +37,30 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop_handler)
     signal.signal(signal.SIGINT, stop_handler)
     threading.Thread(target=heartbeat, name="worker-heartbeat", daemon=True).start()
-    interval = int(os.getenv("WORKER_INTERVAL_SECONDS", "86400"))
+    interval = max(60, int(os.getenv("WORKER_INTERVAL_SECONDS", "86400")))
+    next_cycle_at = 0.0
     while not STOP_EVENT.is_set():
         try:
-            recover_stale_jobs()
-            run_automation_cycle()
+            publish_approved_jobs(WORKER_ID)
         except Exception as exc:
-            print(f"Worker cycle failed: {exc}", flush=True)
-        STOP_EVENT.wait(interval)
+            print(f"Approved-job publishing check failed: {exc}", flush=True)
+
+        now = time.monotonic()
+        if now >= next_cycle_at:
+            try:
+                recover_stale_jobs()
+                run_automation_cycle()
+            except Exception as exc:
+                print(f"Worker cycle failed: {exc}", flush=True)
+            next_cycle_at = time.monotonic() + interval
+        else:
+            try:
+                process_pending_links()
+                execute_pipeline()
+            except Exception as exc:
+                print(f"Pending-job processing failed: {exc}", flush=True)
+
+        STOP_EVENT.wait(min(15, max(1, next_cycle_at - time.monotonic())))
     with get_session() as session:
         heartbeat = session.query(WorkerHeartbeat).filter_by(worker_id=WORKER_ID).one_or_none()
         if heartbeat is not None:

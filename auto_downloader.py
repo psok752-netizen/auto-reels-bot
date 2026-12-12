@@ -2,11 +2,13 @@ import os
 import re
 import threading
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
 import yt_dlp
 from license_manager import LicenseError, verify_license
+from pipeline_jobs import create_or_get_job, transition_job
 
 PROJECT_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = PROJECT_DIR / "output"
@@ -61,6 +63,9 @@ def _read_history():
 
 
 def download_video(url):
+    candidate = _approved_candidate(url)
+    if candidate is None:
+        raise PermissionError("A persisted, approved commercial license is required before download.")
     options = {
         "outtmpl": str(INPUT_DIR / "%(id)s.%(ext)s"),
         "format": "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]",
@@ -85,6 +90,65 @@ def download_video(url):
         result = downloader.download([url])
     if result:
         raise RuntimeError(f"yt-dlp exited with status {result}")
+    _record_downloaded_job(candidate, url)
+
+
+def _approved_candidate(url):
+    try:
+        report = json.loads((OUTPUT_DIR / "youtube_candidates.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return None
+    candidates = report.get("candidates") if isinstance(report, dict) else None
+    if not isinstance(candidates, list):
+        return None
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        candidate_url = str(candidate.get("video_url") or candidate.get("link") or "")
+        candidate_id = str(candidate.get("video_id") or candidate.get("item_id") or "").strip()
+        if candidate_url != url or not re.fullmatch(r"[A-Za-z0-9_-]{6,20}", candidate_id):
+            continue
+        try:
+            license_data = verify_license(
+                {"video_id": candidate_id},
+                require_database_record=True,
+            )
+        except LicenseError:
+            return None
+        return {**candidate, "video_id": candidate_id, "license": license_data}
+    return None
+
+
+def _record_downloaded_job(candidate, url):
+    video_id = candidate["video_id"]
+    files = [
+        path for path in INPUT_DIR.glob(f"{video_id}.mp4")
+        if path.is_file()
+    ]
+    if not files or files[0].stat().st_size == 0:
+        raise RuntimeError(f"Download completed but media file for {video_id} is missing or empty.")
+    media_path = str(files[0].resolve())
+    job, created = create_or_get_job(
+        video_id,
+        title=str(candidate.get("title") or video_id),
+        original_url=url,
+        source_name=str(candidate.get("channel_title") or "YouTube candidate"),
+    )
+    if created or job.status in {"DISCOVERED", "LICENSE_PENDING"}:
+        transition_job(
+            video_id,
+            "LICENSE_APPROVED",
+            "Database license verified before download",
+            license_status="LICENSE_APPROVED",
+            raw_path=media_path,
+        )
+    elif job.status == "LICENSE_APPROVED":
+        transition_job(
+            video_id,
+            "LICENSE_APPROVED",
+            "Downloaded media path recorded",
+            raw_path=media_path,
+        )
 
 
 def process_pending_links(downloaded_this_run=None):
@@ -120,31 +184,7 @@ def process_pending_links(downloaded_this_run=None):
 
 
 def is_download_license_approved(url):
-    try:
-        report = json.loads((OUTPUT_DIR / "youtube_candidates.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
-        return False
-    candidates = report.get("candidates") if isinstance(report, dict) else None
-    if not isinstance(candidates, list):
-        return False
-    for candidate in candidates:
-        if not isinstance(candidate, dict):
-            continue
-        candidate_url = str(candidate.get("video_url") or candidate.get("link") or "")
-        if candidate_url != url:
-            continue
-        license_data = candidate.get("license")
-        if not isinstance(license_data, dict):
-            return False
-        try:
-            verified = verify_license({
-                "video_id": str(candidate.get("video_id") or candidate.get("item_id") or ""),
-                "license": license_data,
-            })
-            return verified["approved"] is True
-        except LicenseError:
-            return False
-    return False
+    return _approved_candidate(url) is not None
 
 
 def watch_for_new_links(poll_interval=POLL_INTERVAL_SECONDS, stop_event=None):

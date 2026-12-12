@@ -46,3 +46,10 @@ python -m unittest discover -s tests -v
 Automatic publishing is disabled with `AUTO_PUBLISH_REELS=false`. Human review
 must set a job to `APPROVED` through the dashboard/API, and the license is
 validated again immediately before the Facebook publish operation.
+
+Submit license evidence in the dashboard and approve the pending record only
+after reviewing its rights holder, source, terms, and proof. External downloads
+require an approved database record; candidate metadata alone is not accepted.
+When enabled, the worker polls approved jobs regularly. If Facebook's response
+is uncertain, the job is held in `PUBLISHING` for manual reconciliation to avoid
+an automatic duplicate.
