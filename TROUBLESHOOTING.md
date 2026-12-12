@@ -29,4 +29,7 @@ down. No Reel is published automatically.
 Confirm the worker service is running and `DATABASE_URL` points to the same
 database. Check SIGTERM/restart logs and paid-plan availability.
 
-\n## PostgreSQL driver error (`psycopg2` missing)\n\nThe application uses psycopg v3. Database URLs are normalized to\n`postgresql+psycopg://` automatically, including Render's `postgres://` and\n`postgresql://` connection strings. Keep the `psycopg[binary]` dependency in\n`requirements.txt`; do not install `psycopg2` as a workaround.\n\n## Run tests locally\n\nUse Python 3.11, then run `pip install -r requirements-dev.txt` and\n`pytest -q`.\n
+
+## YouTube Data API HTTP 403/429 quota exceeded
+
+`search.list` consumes 100 quota units per request. If the daily Search Queries quota is exhausted, redeploying the Render service will not reset the quota. The worker now recognizes daily quota exhaustion and pauses discovery for `YOUTUBE_QUOTA_COOLDOWN_SECONDS` (default 86400 seconds) instead of retrying every few minutes. Pending downloads and approved publishing checks can continue during this pause. Check the YouTube project quota in Google Cloud Console and reduce the number of configured search keywords/cycles if needed. The daily quota reset is based on Pacific Time.

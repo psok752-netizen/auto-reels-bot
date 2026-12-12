@@ -181,6 +181,17 @@ class YouTubeCandidateSearchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "YOUTUBE_API_KEY"):
                 fetch_youtube_candidates(["test query"])
 
+    def test_daily_quota_error_uses_specific_exception(self):
+        from youtube_discovery import YouTubeQuotaExceeded
+
+        response = api_response(
+            {"error": {"message": "Quota exceeded for quota metric Search Queries"}},
+            status_code=403,
+        )
+        with patch("youtube_discovery.requests.get", return_value=response):
+            with self.assertRaisesRegex(YouTubeQuotaExceeded, "pause discovery"):
+                fetch_youtube_candidates(["test query"], api_key="test-key")
+
     def test_reports_youtube_api_errors_without_exposing_request_url(self):
         response = api_response(
             {"error": {"message": "API key not valid"}},

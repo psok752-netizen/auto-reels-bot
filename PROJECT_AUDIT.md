@@ -86,5 +86,3 @@ Groq copy generation, Facebook Reels publishing, and JSON-based analytics histor
 - Free Render plans can sleep and do not guarantee an always-on worker.
 - Render's filesystem is ephemeral; PostgreSQL is used for essential state.
 - Large processed videos require durable object storage in a future release.
-
-\n## Deployment hardening in this rebuild\n\n- Fixed PostgreSQL URL normalization to explicitly use SQLAlchemy's psycopg v3\n  dialect. The prior `postgresql://` normalization could make SQLAlchemy look\n  for psycopg2 even though only psycopg v3 was installed.\n- Fixed candidate metadata lookup to use the YouTube video ID rather than the\n  title, preventing valid candidate metadata from being missed.\n- Removed unused Node.js from the Docker image and added a Python 3.11 pin plus\n  a separate development requirements file for tests.\n

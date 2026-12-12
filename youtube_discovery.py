@@ -99,6 +99,10 @@ def save_processed_video_ids(video_ids, history_file=None):
     temporary_path.replace(history_path)
 
 
+class YouTubeQuotaExceeded(RuntimeError):
+    """Raised when the YouTube project has exhausted its daily API quota."""
+
+
 def _request_json(endpoint, params):
     try:
         response = requests.get(
@@ -119,8 +123,24 @@ def _request_json(endpoint, params):
     if not 200 <= response.status_code < 300:
         error = payload.get("error", {}) if isinstance(payload, dict) else {}
         message = error.get("message") if isinstance(error, dict) else None
+        reasons = []
+        if isinstance(error, dict):
+            reasons = [
+                item.get("reason", "")
+                for item in error.get("errors", [])
+                if isinstance(item, dict)
+            ]
+        quota_error = any(
+            reason in {"quotaExceeded", "dailyLimitExceeded"}
+            for reason in reasons
+        ) or "quota exceeded" in str(message or "").lower() or "daily limit" in str(message or "").lower()
         detail = f": {message}" if message else "."
-        raise RuntimeError(f"YouTube Data API returned HTTP {response.status_code}{detail}")
+        error_message = f"YouTube Data API returned HTTP {response.status_code}{detail}"
+        if quota_error:
+            raise YouTubeQuotaExceeded(
+                error_message + " Daily YouTube API quota is exhausted; pause discovery until quota reset (usually midnight Pacific Time)."
+            )
+        raise RuntimeError(error_message)
     if not isinstance(payload, dict):
         raise RuntimeError("YouTube Data API returned an invalid response.")
     return payload

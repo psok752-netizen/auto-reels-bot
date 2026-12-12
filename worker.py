@@ -10,6 +10,7 @@ from app import execute_pipeline, publish_approved_jobs, run_automation_cycle
 from auto_downloader import process_pending_links
 from pipeline_jobs import recover_stale_jobs
 from video_scraper import has_authorized_video
+from youtube_discovery import YouTubeQuotaExceeded
 
 
 STOP_EVENT = threading.Event()
@@ -55,6 +56,16 @@ def main() -> None:
             try:
                 recover_stale_jobs()
                 run_automation_cycle()
+            except YouTubeQuotaExceeded as exc:
+                # Search.list costs 100 quota units per request. Repeated short
+                # retries cannot recover a daily quota exhaustion and only spam logs.
+                cooldown = max(3600, int(os.getenv("YOUTUBE_QUOTA_COOLDOWN_SECONDS", "86400")))
+                print(
+                    f"YouTube quota exhausted; discovery paused for {cooldown} seconds. "
+                    f"Other worker tasks remain available. Details: {exc}",
+                    flush=True,
+                )
+                next_cycle_at = time.monotonic() + cooldown
             except Exception as exc:
                 print(f"Worker cycle failed: {exc}", flush=True)
                 next_cycle_at = time.monotonic() + retry_interval
